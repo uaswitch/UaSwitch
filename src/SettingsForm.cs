@@ -44,11 +44,12 @@ internal sealed class SettingsForm : Form
         // Розміри задано для 96 DPI; на 125–200 % вікно пропорційно збільшується
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Font = TryFont("Segoe UI Variable Text", 9f) ?? new Font("Segoe UI", 9f);
+        // Segoe UI Variable виглядає рвано — GDI (яким малює WinForms) не вміє у змінні шрифти, лише DirectWrite.
+        Font = new Font("Segoe UI", 9f);
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(600, 700);
+        ClientSize = new Size(760, 700);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ShowInTaskbar = true;
@@ -433,14 +434,17 @@ internal sealed class SettingsForm : Form
     private static TabPage Page(string title)
     {
         var p = new TabPage(title) { Padding = new Padding(12) };
-        p.Controls.Add(new FlowLayoutPanel
+        // Вміст вкладки — у заокругленій картці (відступ TabPage.Padding лишає рамку сторінки видимою навколо неї).
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(14) };
+        card.Controls.Add(new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true
         });
+        p.Controls.Add(card);
         return p;
     }
 
-    private static FlowLayoutPanel Flow(TabPage p) => (FlowLayoutPanel)p.Controls[0];
+    private static FlowLayoutPanel Flow(TabPage p) => (FlowLayoutPanel)((Control)p.Controls[0]).Controls[0];
 
     private static CheckBox Check(TabPage p, string text, bool value)
     {
@@ -532,15 +536,6 @@ internal sealed class SettingsForm : Form
             row.Controls.Add(pic);
             group.Controls.Add(row);
         }
-    }
-
-    /// <summary>Segoe UI Variable є лише на Windows 11 — на 10-ці тихо повертаємо null і лишаємо Segoe UI.</summary>
-    private static Font? TryFont(string name, float size)
-    {
-        // FontFamily навмисно НЕ звільняємо (Dispose) — Font тримає посилання на неї,
-        // і передчасний Dispose валить усе, що згодом питає control.Font.FontFamily (LinkLabel тощо).
-        try { return new Font(new FontFamily(name), size); }
-        catch { return null; }
     }
 
     private static Bitmap ThemeSwatch(string mode)
