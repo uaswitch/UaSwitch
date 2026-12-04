@@ -49,14 +49,14 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(760, 700);
+        ClientSize = new Size(780, 640);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ShowInTaskbar = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        // Multiline: вкладки переносяться на другий рядок замість стрілок ◀▶ прокрутки — їх забагато для одного рядка.
-        var tabs = new TabControl { Dock = DockStyle.Fill, Multiline = true };
+        // Сторінки без смуги вкладок — перемикаються бічним меню (як у «Параметрах» Windows 11)
+        var tabs = new NavTabControl { Dock = DockStyle.Fill };
 
         // ---- Загальне ----
         var general = Page("Загальне");
@@ -227,7 +227,22 @@ internal sealed class SettingsForm : Form
         };
         bottom.Controls.Add(about);
         bottom.Controls.Add(hint);
-        Controls.Add(tabs);
+
+        // Бічне меню: іконки Segoe Fluent Icons / MDL2 Assets
+        var nav = new NavBar { Dock = DockStyle.Left, Width = 200 };
+        var glyphs = new[] { "", "", "", "", "", "", "", "", "" };
+        for (int i = 0; i < tabs.TabPages.Count; i++) nav.Add(glyphs[i], tabs.TabPages[i].Text);
+        var title = new Label
+        {
+            Text = tabs.TabPages[0].Text, Dock = DockStyle.Top, Height = 52, AutoSize = false,
+            Font = new Font("Segoe UI Semibold", 16f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(2, 6, 0, 0),
+        };
+        nav.SelectedChanged += i => { tabs.SelectedIndex = i; title.Text = tabs.TabPages[i].Text; };
+        var content = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 0, 0) };
+        content.Controls.Add(tabs);
+        content.Controls.Add(title);
+        Controls.Add(content);
+        Controls.Add(nav);
         Controls.Add(bottom);
 
         // Автозбереження: кожна галочка зберігається й застосовується одразу
@@ -433,7 +448,7 @@ internal sealed class SettingsForm : Form
 
     private static TabPage Page(string title)
     {
-        var p = new TabPage(title) { Padding = new Padding(12) };
+        var p = new TabPage(title) { Padding = new Padding(0, 0, 16, 14) };
         // Вміст вкладки — у заокругленій картці (відступ TabPage.Padding лишає рамку сторінки видимою навколо неї).
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(14) };
         card.Controls.Add(new FlowLayoutPanel
