@@ -26,10 +26,10 @@ internal static class Log
         Write($"ПОМИЛКА ({where}): {ex}");
         try
         {
-            MessageBox.Show(
+            Dialogs.Error(
                 $"UaSwitch не зміг запуститися.\n\n{ex.GetType().Name}: {ex.Message}\n\n" +
                 $"Повний текст помилки записано у файл:\n{FilePath}\n\nНадішліть його для виправлення.",
-                "UaSwitch — помилка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "UaSwitch — помилка");
         }
         catch { }
     }

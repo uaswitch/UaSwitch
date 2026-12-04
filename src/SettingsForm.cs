@@ -48,13 +48,14 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 610);
+        ClientSize = new Size(600, 700);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ShowInTaskbar = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        // Multiline: вкладки переносяться на другий рядок замість стрілок ◀▶ прокрутки — їх забагато для одного рядка.
+        var tabs = new TabControl { Dock = DockStyle.Fill, Multiline = true };
 
         // ---- Загальне ----
         var general = Page("Загальне");
@@ -501,16 +502,29 @@ internal sealed class SettingsForm : Form
         }
     }
 
-    /// <summary>Як Radios(), але поруч із кожним варіантом — маленька жива картинка того, що саме він робить.</summary>
+    /// <summary>
+    /// Як Radios(), але поруч із кожним варіантом — маленька жива картинка того, що саме він робить.
+    /// Кожен варіант — у своїй панелі (щоб картинка стояла поруч), тому Windows НЕ вважає їх
+    /// однією групою перемикачів — ексклюзивність (лише один вибраний) керуємо вручну:
+    /// AutoCheck=false, і по кліку знімаємо позначку з решти цієї групи.
+    /// </summary>
     private void RadiosPreview(TabPage p, string current, Action<string> set, Func<string, Bitmap> preview, params (string key, string text)[] items)
     {
         var group = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
         Flow(p).Controls.Add(group);
+        var radios = new List<RadioButton>();
         foreach (var (key, text) in items)
         {
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-            var rb = new RadioButton { Text = text, AutoSize = true, Checked = current == key, Margin = new Padding(12, 2, 3, 2), Tag = key };
-            rb.CheckedChanged += (o, _) => { if (((RadioButton)o!).Checked) { set((string)((RadioButton)o!).Tag); Save(); } };
+            var rb = new RadioButton { Text = text, AutoSize = true, AutoCheck = false, Checked = current == key, Margin = new Padding(12, 2, 3, 2), Tag = key };
+            rb.Click += (o, _) =>
+            {
+                foreach (var r in radios) r.Checked = false;
+                rb.Checked = true;
+                set(key);
+                Save();
+            };
+            radios.Add(rb);
             Bitmap bmp;
             try { bmp = preview(key); } catch { bmp = new Bitmap(1, 1); }
             var pic = new PictureBox { Image = bmp, SizeMode = PictureBoxSizeMode.AutoSize, Margin = new Padding(6, 0, 0, 0) };

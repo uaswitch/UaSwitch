@@ -22,7 +22,7 @@ internal static class Program
             if (!first)
             {
                 Log.Write("Друга копія — вихід");
-                MessageBox.Show("UaSwitch уже запущено — шукайте іконку UA/EN в області сповіщень (стрілка ^ біля годинника).", "UaSwitch");
+                Dialogs.Info("UaSwitch уже запущено — шукайте іконку UA/EN в області сповіщень (стрілка ^ біля годинника).", "UaSwitch");
                 return;
             }
 

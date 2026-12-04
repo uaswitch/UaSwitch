@@ -582,7 +582,7 @@ internal sealed class TrayApp : ApplicationContext
                     }
                 }
                 else if (manual)
-                    MessageBox.Show($"У вас остання версія — {Updater.Current}.", "UaSwitch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Dialogs.Info($"У вас остання версія — {Updater.Current}.", "UaSwitch");
             }, null);
         });
     }
@@ -597,7 +597,7 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception e) { Log.Write("Посилання: " + e.Message); }
     }
 
-    private void ShowHelp() { string key = Settings.KeyName(_settings.PauseKey); MessageBox.Show(
+    private void ShowHelp() { string key = Settings.KeyName(_settings.PauseKey); Dialogs.Info(
         "Автоматичний режим: слово, набране не в тій розкладці,\n" +
         "виправляється після пробілу. Не так? Натисніть Backspace\n" +
         "одразу — виправлення скасується, а слово потрапить у винятки.\n\n" +
@@ -624,7 +624,7 @@ internal sealed class TrayApp : ApplicationContext
         "Набраний текст ніде не зберігається і нікуди не передається.\n" +
         "На диск записуються лише налаштування, винятки й автозаміна.\n\n" +
         "Розробник: Ruslan Pichkar · uaswitch.github.io/UaSwitch",
-        "UaSwitch — довідка", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        "UaSwitch — довідка"); }
 
     protected override void ExitThreadCore()
     {
