@@ -1,0 +1,18 @@
+﻿Сторонні дані в UaSwitch.exe
+============================
+
+UaSwitch вбудовує словники, підготовлені з відкритих проєктів. Скрипти підготовки —
+у репозиторії: https://github.com/uaswitch/UaSwitch/tree/main/src/model
+
+1. Частотні словники української, англійської та російської мов
+   (uk.txt.gz, en.txt.gz, ru.txt.gz)
+   Джерело: wordfreq — https://github.com/rspeer/wordfreq (Robyn Speer та ін.)
+   Ліцензія даних: Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)
+   https://creativecommons.org/licenses/by-sa/4.0/
+   Дані відфільтровано й перетворено; похідні файли поширюються за тією ж ліцензією.
+
+2. Дані для апострофа й літери «ґ» (apo.txt.gz, g.txt.gz)
+   Джерело: український словник hunspell проєкту spell-uk
+   https://github.com/LibreOffice/dictionaries/tree/master/uk_UA
+   Ліцензія: Mozilla Public License 1.1 (MPL 1.1) — https://www.mozilla.org/MPL/1.1/
+   Вихідні дані доступні за посиланням вище.
