@@ -11,6 +11,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Layouts _layouts = new();
     private readonly AutoDetector _detector = new();
     private readonly Exceptions _exceptions = new();
+    private readonly ForceList _forceList = new();
+    private readonly Stats _stats = new();
     private readonly AutoReplace _replace = new();
     private readonly KeyboardMonitor _monitor;
     private readonly Converter _converter;
@@ -39,6 +41,8 @@ internal sealed class TrayApp : ApplicationContext
         Log.Write($"Розкладки: UA=0x{(long)_layouts.Ua:X}, EN=0x{(long)_layouts.En:X}");
         _monitor = new KeyboardMonitor(_layouts, SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext());
         _exceptions.Load();
+        _forceList.Load();
+        _stats.Load();
         Task.Run(() =>
         {
             try { _detector.Load(); }
@@ -55,7 +59,7 @@ internal sealed class TrayApp : ApplicationContext
         Settings.MigrateAutostart();
         Settings.RefreshAutostart();
         Log.Write($"Запуск з «{Application.ExecutablePath}»");
-        _converter = new Converter(_layouts, _monitor, _detector, _exceptions, _settings, _replace);
+        _converter = new Converter(_layouts, _monitor, _detector, _exceptions, _forceList, _settings, _replace);
         _monitor.IsAbbrev = _replace.Contains;
         _monitor.NeedsApostrophe = w => (_settings.FixApostrophe || _settings.FixG) &&
             _detector.FixSpelling(w.TrimEnd(".,!?;:\")»".ToCharArray()), '\'', _settings.FixApostrophe, _settings.FixG) != null;
@@ -95,7 +99,8 @@ internal sealed class TrayApp : ApplicationContext
             _miAppLang.DropDownItems.Add(mi);
         }
 
-        var menu = new ContextMenuStrip();
+        Theme.SetMode(_settings.Theme);
+        var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer(), ForeColor = Theme.Fore, BackColor = Theme.ControlBack };
         menu.Items.Add(new ToolStripMenuItem($"UaSwitch {Application.ProductVersion.Split('+')[0]}") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_miEnabled);
@@ -303,7 +308,7 @@ internal sealed class TrayApp : ApplicationContext
     private void ShowSettings()
     {
         if (_settingsForm != null) { _settingsForm.Activate(); return; }
-        _settingsForm = new SettingsForm(_settings, _exceptions, _replace);
+        _settingsForm = new SettingsForm(_settings, _exceptions, _forceList, _converter, _replace, _stats);
         _settingsForm.Changed += () => Apply(save: false); // кожна зміна зберігається й діє одразу
         _settingsForm.CheckUpdatesRequested += () => CheckForUpdates(manual: true);
         _settingsForm.RestartRequested += () =>
@@ -348,6 +353,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void OnCorrected()
     {
+        _stats.RecordCorrection();
         if (_settings.Sound) Feedback.Click();
         if (_settings.Flash)
         {
@@ -400,6 +406,10 @@ internal sealed class TrayApp : ApplicationContext
         try { return new System.Globalization.CultureInfo(Native.LangId(hkl)).TwoLetterISOLanguageName.ToUpperInvariant(); }
         catch { return "??"; }
     }
+
+    /// <summary>Для попереднього перегляду стилю іконки в налаштуваннях (вкладка «Вигляд»).</summary>
+    internal static Bitmap DrawIconPreview(string label, string style) =>
+        DrawIcon(label, enabled: true, flash: false, excluded: false, style, lightTaskbar: true).ToBitmap();
 
     private static Icon DrawIcon(string label, bool enabled, bool flash, bool excluded, string style, bool lightTaskbar)
     {
@@ -572,7 +582,7 @@ internal sealed class TrayApp : ApplicationContext
                     }
                 }
                 else if (manual)
-                    MessageBox.Show($"У вас остання версія — {Updater.Current}.", "UaSwitch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Dialogs.Info($"У вас остання версія — {Updater.Current}.", "UaSwitch");
             }, null);
         });
     }
@@ -587,7 +597,7 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception e) { Log.Write("Посилання: " + e.Message); }
     }
 
-    private void ShowHelp() { string key = Settings.KeyName(_settings.PauseKey); MessageBox.Show(
+    private void ShowHelp() { string key = Settings.KeyName(_settings.PauseKey); Dialogs.Info(
         "Автоматичний режим: слово, набране не в тій розкладці,\n" +
         "виправляється після пробілу. Не так? Натисніть Backspace\n" +
         "одразу — виправлення скасується, а слово потрапить у винятки.\n\n" +
@@ -614,7 +624,7 @@ internal sealed class TrayApp : ApplicationContext
         "Набраний текст ніде не зберігається і нікуди не передається.\n" +
         "На диск записуються лише налаштування, винятки й автозаміна.\n\n" +
         "Розробник: Ruslan Pichkar · uaswitch.github.io/UaSwitch",
-        "UaSwitch — довідка", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        "UaSwitch — довідка"); }
 
     protected override void ExitThreadCore()
     {

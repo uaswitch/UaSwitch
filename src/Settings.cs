@@ -34,6 +34,8 @@ internal sealed class Settings
     public bool FixUaInRu { get; set; } = false;
     /// <summary>Вигляд іконки: text, flags, mono, dot.</summary>
     public string IconStyle { get; set; } = "text";
+    /// <summary>Тема вікна налаштувань: system, light, dark.</summary>
+    public string Theme { get; set; } = "system";
     /// <summary>Привітальне сповіщення вже показано (показуємо лише при першому запуску).</summary>
     public bool WelcomeShown { get; set; }
     /// <summary>Не виправляти нічого в полях паролів і в «словах» з цифрами чи символами.</summary>
@@ -142,6 +144,7 @@ internal sealed class Settings
                     case nameof(FixOtherCyrillic): s.FixOtherCyrillic = val; break;
                     case nameof(FixUaInRu): s.FixUaInRu = val; break;
                     case nameof(IconStyle): s.IconStyle = raw; break;
+                    case nameof(Theme): s.Theme = raw; break;
                     case nameof(WelcomeShown): s.WelcomeShown = val; break;
                     case nameof(SkipPasswords): s.SkipPasswords = val; break;
                     case nameof(CheckUpdates): s.CheckUpdates = val; break;
@@ -198,6 +201,7 @@ internal sealed class Settings
                 $"{nameof(FixOtherCyrillic)}={FixOtherCyrillic.ToString().ToLower()}",
                 $"{nameof(FixUaInRu)}={FixUaInRu.ToString().ToLower()}",
                 $"{nameof(IconStyle)}={IconStyle}",
+                $"{nameof(Theme)}={Theme}",
                 $"{nameof(WelcomeShown)}={WelcomeShown.ToString().ToLower()}",
                 $"{nameof(SkipPasswords)}={SkipPasswords.ToString().ToLower()}",
                 $"{nameof(CheckUpdates)}={CheckUpdates.ToString().ToLower()}",
@@ -225,7 +229,7 @@ internal sealed class Settings
 
     // ---------- Експорт / імпорт ----------
 
-    private static readonly string[] DataFiles = { "settings.ini", "exceptions.txt", "autoreplace.txt" };
+    private static readonly string[] DataFiles = { "settings.ini", "exceptions.txt", "autoreplace.txt", "force.txt" };
     private const string Marker = "@@@ ";
 
     /// <summary>Налаштування, слова-винятки й автозаміна — в один текстовий файл.</summary>

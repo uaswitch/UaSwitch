@@ -127,6 +127,8 @@ internal static class Updater
         f.Controls.Add(head);
         f.Controls.Add(buttons);
         f.AcceptButton = download;
+        Theme.SetMode(settings.Theme);
+        Theme.Apply(f);
         f.ShowDialog();
     }
 }

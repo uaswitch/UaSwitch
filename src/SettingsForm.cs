@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 
 namespace UaSwitch;
 
@@ -8,13 +9,18 @@ internal sealed class SettingsForm : Form
 {
     private readonly Settings _s;
     private readonly Exceptions _ex;
+    private readonly ForceList _force;
+    private readonly Converter? _converter;
+    private readonly Stats? _stats;
+    private readonly TextBox _sandboxInput = new();
+    private readonly Label _sandboxResult = new(), _sandboxReason = new();
     private readonly CheckBox _enabled, _auto, _early, _comma, _space, _caps, _twoCaps, _sentence, _apostrophe, _g, _cyrEn, _cyrUa, _passwords, _sound, _flash, _updates, _autostart, _pause, _dShift, _dCtrl, _capsSwitch, _translit, _amount, _case, _replaceOn,
         _indBig, _indNum, _indFull, _manual, _games, _sticky;
     private readonly AutoReplace _replace;
     private readonly ListView _replaceList = new();
-    private readonly ListBox _apps = new(), _words = new(), _appLangs = new();
+    private readonly ListBox _apps = new(), _words = new(), _forceWords = new(), _appLangs = new();
     private readonly ComboBox _appInput = new() { DropDownStyle = ComboBoxStyle.DropDown };
-    private readonly TextBox _wordInput = new();
+    private readonly TextBox _wordInput = new(), _forceInput = new();
     /// <summary>Будь-яка зміна вже збережена — застосувати її.</summary>
     public event Action? Changed;
     /// <summary>Натиснуто «Перевірити оновлення».</summary>
@@ -23,11 +29,14 @@ internal sealed class SettingsForm : Form
     public event Action? RestartRequested;
     private bool _ready;
 
-    public SettingsForm(Settings settings, Exceptions exceptions, AutoReplace replace)
+    public SettingsForm(Settings settings, Exceptions exceptions, ForceList force, Converter? converter, AutoReplace replace, Stats? stats = null)
     {
         _s = settings;
         _ex = exceptions;
+        _force = force;
+        _converter = converter;
         _replace = replace;
+        _stats = stats;
 
         string version = Application.ProductVersion.Split('+')[0];
         Text = $"UaSwitch {version} — налаштування";
@@ -35,17 +44,19 @@ internal sealed class SettingsForm : Form
         // Розміри задано для 96 DPI; на 125–200 % вікно пропорційно збільшується
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
+        // Segoe UI Variable виглядає рвано — GDI (яким малює WinForms) не вміє у змінні шрифти, лише DirectWrite.
         Font = new Font("Segoe UI", 9f);
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(520, 610);
+        ClientSize = new Size(780, 640);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         ShowInTaskbar = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        // Сторінки без смуги вкладок — перемикаються бічним меню (як у «Параметрах» Windows 11)
+        var tabs = new NavTabControl { Dock = DockStyle.Fill };
 
         // ---- Загальне ----
         var general = Page("Загальне");
@@ -107,7 +118,49 @@ internal sealed class SettingsForm : Form
         var words = Page("Слова-винятки");
         AddLabel(words, "Ці слова не виправляються автоматично (як набрано):");
         foreach (var w in _ex.GetAll()) _words.Items.Add(w);
-        ListEditor(words, _words, _wordInput, () => _wordInput.Text, Save);
+        ListEditor(words, _words, _wordInput, () => _wordInput.Text, Save, 120);
+
+        AddLabel(words, "\nЦі слова перекладаються примусово, навіть якщо звичайна перевірка\nїх не розпізнає. Пишіть як хочете: «gta» чи «пеф» — спрацює однаково:");
+        foreach (var w in _force.GetAll()) _forceWords.Items.Add(w);
+        ListEditor(words, _forceWords, _forceInput, () => _forceInput.Text, Save, 120);
+
+        // ---- Перевірка (пісочниця) ----
+        var sandbox = Page("Перевірка");
+        AddLabel(sandbox, "Введіть слово — побачите, що зробить UaSwitch і чому (без реального набору):");
+        _sandboxInput.Width = 300;
+        _sandboxInput.Font = new Font(_sandboxInput.Font!.FontFamily, 12);
+        Flow(sandbox).Controls.Add(_sandboxInput);
+        _sandboxResult.AutoSize = true;
+        _sandboxResult.Font = new Font(_sandboxResult.Font, FontStyle.Bold);
+        _sandboxResult.Margin = new Padding(3, 10, 3, 3);
+        Flow(sandbox).Controls.Add(_sandboxResult);
+        _sandboxReason.AutoSize = true;
+        _sandboxReason.MaximumSize = new Size(420, 0);
+        _sandboxReason.ForeColor = SystemColors.GrayText;
+        Flow(sandbox).Controls.Add(_sandboxReason);
+        _sandboxInput.TextChanged += (_, _) =>
+        {
+            if (_converter == null || _sandboxInput.Text.Length == 0) { _sandboxResult.Text = ""; _sandboxReason.Text = ""; return; }
+            var (result, reason) = _converter.Explain(_sandboxInput.Text);
+            _sandboxResult.Text = result == _sandboxInput.Text ? $"Без змін: «{result}»" : $"«{_sandboxInput.Text}» → «{result}»";
+            _sandboxReason.Text = reason;
+        };
+
+        // ---- Статистика ----
+        var statsPage = Page("Статистика");
+        if (_stats == null || _stats.Total == 0)
+        {
+            AddLabel(statsPage, "Ще немає даних — зберігається лише локально, на цьому комп'ютері.");
+        }
+        else
+        {
+            AddLabel(statsPage, $"Всього виправлено: {_stats.Total}");
+            AddLabel(statsPage, $"Користуєтесь з: {FormatDay(_stats.FirstDay)}  ({_stats.DaysUsed} {DaysWord(_stats.DaysUsed)} з виправленнями)");
+            var recent = _stats.Recent(14);
+            var chart = new PictureBox { Image = DrawStatsChart(recent), SizeMode = PictureBoxSizeMode.AutoSize, Margin = new Padding(3, 10, 3, 3) };
+            Flow(statsPage).Controls.Add(chart);
+            AddLabel(statsPage, "Останні 14 днів. Нічого нікуди не надсилається — дані лише у вас на диску.");
+        }
 
         // ---- Автозаміна ----
         var repl = Page("Автозаміна");
@@ -116,11 +169,18 @@ internal sealed class SettingsForm : Form
 
         // ---- Вигляд: іконка й мітка біля курсора ----
         var look = Page("Вигляд");
-        AddLabel(look, "Іконка біля годинника:");
-        Radios(look, _s.IconStyle, v => _s.IconStyle = v, ("text", "Текст  UA / EN"), ("flags", "Прапори"),
+        AddLabel(look, "Тема вікна налаштувань:");
+        RadiosPreview(look, _s.Theme, v => { _s.Theme = v; Theme.SetMode(v); Theme.Apply(this); },
+               ThemeSwatch,
+               ("system", "Як у Windows"), ("light", "Світла"), ("dark", "Темна"));
+        AddLabel(look, "\nІконка біля годинника:");
+        RadiosPreview(look, _s.IconStyle, v => { _s.IconStyle = v; }, style => TrayApp.DrawIconPreview("UA", style),
+               ("text", "Текст  UA / EN"), ("flags", "Прапори"),
                ("mono", "Однотонна, під колір панелі завдань"), ("dot", "Лише кольорова крапка"));
         AddLabel(look, "\nМітка мови біля курсора (видно, яка мова, ще до набору):");
-        Radios(look, _s.IndicatorMode, v => _s.IndicatorMode = v, ("off", "Не показувати"),
+        RadiosPreview(look, _s.IndicatorMode, v => _s.IndicatorMode = v,
+               mode => mode == "off" ? new Bitmap(1, 1) : LangIndicator.Pill("UA", "", 96, _s.IndicatorBig, "switch"),
+               ("off", "Не показувати"),
                ("switch", "На мить, коли мова чи Caps Lock змінилися"),
                ("text", "Над полями для тексту і під час набору"), ("always", "Завжди"));
         _indBig = Check(look, "Більша мітка", _s.IndicatorBig);
@@ -146,7 +206,7 @@ internal sealed class SettingsForm : Form
         io.Controls.Add(exp); io.Controls.Add(imp);
         Flow(extra).Controls.Add(io);
 
-        tabs.TabPages.AddRange(new[] { general, keys, apps, words, repl, look, extra });
+        tabs.TabPages.AddRange(new[] { general, keys, apps, words, sandbox, statsPage, repl, look, extra });
 
         // Нижня смужка: версія ліворуч, підказка про автозбереження праворуч
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 48 };
@@ -167,7 +227,22 @@ internal sealed class SettingsForm : Form
         };
         bottom.Controls.Add(about);
         bottom.Controls.Add(hint);
-        Controls.Add(tabs);
+
+        // Бічне меню: іконки Segoe Fluent Icons / MDL2 Assets
+        var nav = new NavBar { Dock = DockStyle.Left, Width = 200 };
+        var glyphs = new[] { "", "", "", "", "", "", "", "", "" };
+        for (int i = 0; i < tabs.TabPages.Count; i++) nav.Add(glyphs[i], tabs.TabPages[i].Text);
+        var title = new Label
+        {
+            Text = tabs.TabPages[0].Text, Dock = DockStyle.Top, Height = 52, AutoSize = false,
+            Font = new Font("Segoe UI Semibold", 16f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(2, 6, 0, 0),
+        };
+        nav.SelectedChanged += i => { tabs.SelectedIndex = i; title.Text = tabs.TabPages[i].Text; };
+        var content = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 0, 0) };
+        content.Controls.Add(tabs);
+        content.Controls.Add(title);
+        Controls.Add(content);
+        Controls.Add(nav);
         Controls.Add(bottom);
 
         // Автозбереження: кожна галочка зберігається й застосовується одразу
@@ -186,6 +261,8 @@ internal sealed class SettingsForm : Form
         };
         ResumeLayout(true);
         MinimumSize = Size;
+        Theme.SetMode(_s.Theme);
+        Theme.Apply(this);
         _ready = true;
     }
 
@@ -236,6 +313,7 @@ internal sealed class SettingsForm : Form
         _s.ExcludedApps = string.Join(",", _apps.Items.Cast<string>());
         _s.Save();
         _ex.SetAll(_words.Items.Cast<string>());
+        _force.SetAll(_forceWords.Items.Cast<string>());
         _replace.SetAll(_replaceList.Items.Cast<ListViewItem>()
             .Select(i => new KeyValuePair<string, string>(i.Text, (string)i.Tag)));
     }
@@ -370,19 +448,22 @@ internal sealed class SettingsForm : Form
 
     private static TabPage Page(string title)
     {
-        var p = new TabPage(title) { Padding = new Padding(12) };
-        p.Controls.Add(new FlowLayoutPanel
+        var p = new TabPage(title) { Padding = new Padding(0, 0, 16, 14) };
+        // Вміст вкладки — у заокругленій картці (відступ TabPage.Padding лишає рамку сторінки видимою навколо неї).
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(14) };
+        card.Controls.Add(new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true
         });
+        p.Controls.Add(card);
         return p;
     }
 
-    private static FlowLayoutPanel Flow(TabPage p) => (FlowLayoutPanel)p.Controls[0];
+    private static FlowLayoutPanel Flow(TabPage p) => (FlowLayoutPanel)((Control)p.Controls[0]).Controls[0];
 
     private static CheckBox Check(TabPage p, string text, bool value)
     {
-        var c = new CheckBox { Text = text, Checked = value, AutoSize = true, Margin = new Padding(3, 4, 3, 4) };
+        var c = new ToggleSwitch { Text = text, Checked = value, AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
         Flow(p).Controls.Add(c);
         return c;
     }
@@ -438,6 +519,88 @@ internal sealed class SettingsForm : Form
             rb.CheckedChanged += (o, _) => { if (((RadioButton)o!).Checked) { set((string)((RadioButton)o!).Tag); Save(); } };
             group.Controls.Add(rb);
         }
+    }
+
+    /// <summary>
+    /// Як Radios(), але поруч із кожним варіантом — маленька жива картинка того, що саме він робить.
+    /// Кожен варіант — у своїй панелі (щоб картинка стояла поруч), тому Windows НЕ вважає їх
+    /// однією групою перемикачів — ексклюзивність (лише один вибраний) керуємо вручну:
+    /// AutoCheck=false, і по кліку знімаємо позначку з решти цієї групи.
+    /// </summary>
+    private void RadiosPreview(TabPage p, string current, Action<string> set, Func<string, Bitmap> preview, params (string key, string text)[] items)
+    {
+        var group = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        Flow(p).Controls.Add(group);
+        var radios = new List<RadioButton>();
+        foreach (var (key, text) in items)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
+            var rb = new RadioButton { Text = text, AutoSize = true, AutoCheck = false, Checked = current == key, Margin = new Padding(12, 2, 3, 2), Tag = key };
+            rb.Click += (o, _) =>
+            {
+                foreach (var r in radios) r.Checked = false;
+                rb.Checked = true;
+                set(key);
+                Save();
+            };
+            radios.Add(rb);
+            Bitmap bmp;
+            try { bmp = preview(key); } catch { bmp = new Bitmap(1, 1); }
+            var pic = new PictureBox { Image = bmp, SizeMode = PictureBoxSizeMode.AutoSize, Margin = new Padding(6, 0, 0, 0) };
+            row.Controls.Add(rb);
+            row.Controls.Add(pic);
+            group.Controls.Add(row);
+        }
+    }
+
+    private static Bitmap ThemeSwatch(string mode)
+    {
+        // Для «Як у Windows» показуємо нейтральний зразок (не лізти в реєстр лише заради картинки)
+        var back = mode == "dark" ? Color.FromArgb(32, 32, 32) : mode == "light" ? Color.White : Color.FromArgb(230, 230, 230);
+        var fore = mode == "dark" ? Color.White : Color.Black;
+        var bmp = new Bitmap(48, 24);
+        using var g = Graphics.FromImage(bmp);
+        using var b = new SolidBrush(back);
+        g.FillRectangle(b, 0, 0, 48, 24);
+        using var pen = new Pen(Color.Gray);
+        g.DrawRectangle(pen, 0, 0, 47, 23);
+        using var fb = new SolidBrush(fore);
+        g.FillRectangle(fb, 6, 6, 20, 3);
+        g.FillRectangle(fb, 6, 12, 12, 3);
+        return bmp;
+    }
+
+    private static string FormatDay(string? day) =>
+        day != null && DateTime.TryParse(day, out var d) ? d.ToString("dd.MM.yyyy") : "?";
+
+    private static string DaysWord(int n)
+    {
+        int m10 = n % 10, m100 = n % 100;
+        if (m100 is >= 11 and <= 14) return "днів";
+        return m10 switch { 1 => "день", >= 2 and <= 4 => "дні", _ => "днів" };
+    }
+
+    private static Bitmap DrawStatsChart(List<(string Day, int Count)> recent)
+    {
+        const int w = 420, h = 110, barW = 22, gap = 6;
+        var bmp = new Bitmap(w, h);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.Transparent);
+        int max = Math.Max(1, recent.Count == 0 ? 1 : recent.Max(r => r.Count));
+        using var bar = new SolidBrush(Color.FromArgb(0, 120, 215));
+        using var font = new Font("Segoe UI", 7f);
+        using var textBrush = new SolidBrush(Color.Gray);
+        for (int i = 0; i < recent.Count; i++)
+        {
+            int x = i * (barW + gap);
+            int barH = (int)(70.0 * recent[i].Count / max);
+            if (recent[i].Count > 0) g.FillRectangle(bar, x, 80 - barH, barW, Math.Max(1, barH));
+            else g.FillRectangle(Brushes.LightGray, x, 78, barW, 2);
+            string lbl = recent[i].Day.Substring(8, 2); // день місяця
+            g.DrawString(lbl, font, textBrush, x, 84);
+        }
+        return bmp;
     }
 
     private void BuildAppLanguages(TabPage p)

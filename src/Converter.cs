@@ -5,11 +5,17 @@ namespace UaSwitch;
 /// <summary>Виконує конвертацію останнього слова (вручну та автоматично) і виділеного тексту.</summary>
 internal sealed class Converter
 {
-    private const ushort VK_SPACE = 0x20, VK_BACK = 0x08, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_CAPITAL = 0x14, VK_C = 0x43, VK_V = 0x56;
+    private const ushort VK_SPACE = 0x20, VK_BACK = 0x08, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_CAPITAL = 0x14, VK_C = 0x43, VK_V = 0x56, VK_LEFT = 0x25;
+    /// <summary>Punto-стиль: повторне швидке натискання гарячої клавіші розширює виправлення ще на одне слово ліворуч.</summary>
+    private const int ExtendWindowMs = 1500;
+    private string? _extTail; // вже виправлений «хвіст» праворуч, який не чіпаємо при наступному розширенні
+    private int _extTick;
+    private IntPtr _extFg;
     private readonly Layouts _layouts;
     private readonly KeyboardMonitor _monitor;
     private readonly AutoDetector _detector;
     private readonly Exceptions _exceptions;
+    private readonly ForceList _force;
     private readonly Settings _settings;
     private readonly AutoReplace _replace;
     private readonly Dictionary<uint, string> _procNames = new();
@@ -20,13 +26,14 @@ internal sealed class Converter
     /// <summary>Слово додано у винятки (після скасування Backspace) — щоб людина знала, куди воно поділося.</summary>
     public event Action<string>? ExceptionAdded;
 
-    public Converter(Layouts layouts, KeyboardMonitor monitor, AutoDetector detector, Exceptions exceptions, Settings settings, AutoReplace replace)
+    public Converter(Layouts layouts, KeyboardMonitor monitor, AutoDetector detector, Exceptions exceptions, ForceList force, Settings settings, AutoReplace replace)
     {
         _replace = replace;
         _layouts = layouts;
         _monitor = monitor;
         _detector = detector;
         _exceptions = exceptions;
+        _force = force;
         _settings = settings;
     }
 
@@ -38,20 +45,83 @@ internal sealed class Converter
         var fg = Native.GetForegroundWindow();
         bool typed;
         lock (_monitor.Sync) typed = _monitor.Word.Keys.Count > 0 && _monitor.Word.Hwnd == fg;
+        if (!typed && _extTail != null && fg == _extFg && Environment.TickCount - _extTick <= ExtendWindowMs)
+        {
+            ExtendBackward(fg);
+            return;
+        }
+        _extTail = null;
         if (typed) ConvertLastWord(); else ConvertSelection();
+    }
+
+    /// <summary>Чергове натискання одразу після ConvertSelection (без нового набору) — беремо ще одне слово ліворуч.</summary>
+    private async void ExtendBackward(IntPtr fg)
+    {
+        if (_busy || !_layouts.Ready) return;
+        _busy = true;
+        var shifts = HeldShifts();
+        try
+        {
+            await WaitModifiersReleased();
+            var backup = ClipboardBackup.Save();
+            uint seq = Native.GetClipboardSequenceNumber();
+
+            SendSelectLeftWord(shifts);
+            SendChord(VK_CONTROL, VK_C, shifts);
+            if (!await WaitClipboardChange(seq, 700)) { backup.Restore(); _extTail = null; return; }
+
+            string? text = TryGetText();
+            string tail = _extTail!;
+            if (text == null || !text.EndsWith(tail, StringComparison.Ordinal) || text.Length == tail.Length)
+            { backup.Restore(); _extTail = null; return; } // виділення зсунулося не так, як очікували — не чіпаємо
+
+            string newPart = text.Substring(0, text.Length - tail.Length);
+            string convertedPart = _layouts.ConvertText(newPart, out _);
+            string combined = convertedPart + tail;
+            if (combined != text)
+            {
+                seq = Native.GetClipboardSequenceNumber();
+                TrySetText(combined);
+                await WaitClipboardChange(seq, 300);
+                SendChord(VK_CONTROL, VK_V, shifts);
+                await Task.Delay(250);
+            }
+            backup.Restore();
+            _extTail = combined;
+            _extTick = Environment.TickCount;
+            _extFg = fg;
+            Corrected?.Invoke();
+        }
+        catch { _extTail = null; }
+        finally { RestoreShifts(shifts); _busy = false; }
+    }
+
+    private static void SendSelectLeftWord(ushort[] shifts)
+    {
+        var inputs = new List<Native.INPUT>();
+        foreach (var s in shifts) inputs.Add(Key(s, true));
+        inputs.Add(Key(VK_CONTROL, false));
+        inputs.Add(Key(VK_SHIFT, false));
+        inputs.Add(Key(VK_LEFT, false));
+        inputs.Add(Key(VK_LEFT, true));
+        inputs.Add(Key(VK_SHIFT, true));
+        inputs.Add(Key(VK_CONTROL, true));
+        Send(inputs);
     }
 
     public void ConvertLastWord()
     {
         if (_busy || !_layouts.Ready) return;
         var fg = Native.GetForegroundWindow();
+        string tail;
         lock (_monitor.Sync)
         {
             var w = _monitor.Word;
             if (w.Keys.Count == 0 || w.Hwnd != fg) return;
             if (w.AutoConverted) { RevertAuto(w, fg); return; }
-            Toggle(w, fg, withPrev: false, switchLayout: true);
+            tail = Toggle(w, fg, withPrev: false, switchLayout: true);
         }
+        _extTail = tail; _extTick = Environment.TickCount; _extFg = fg;
         Corrected?.Invoke();
     }
 
@@ -194,7 +264,10 @@ internal sealed class Converter
             var (ctxUa, ctxEn) = AutoDetector.Context(w.Recent);
             // Людина щойно сама перемкнула мову — перше слово не перекладаємо (але регістр, апостроф, кому — так)
             bool manual = w.ManualLayout && _settings.RespectManual;
-            bool layout = !manual && !excepted && _detector.ShouldConvert(curFixed, altFixed, curIsUa, ctxUa, ctxEn);
+            // Слово зі списку примусового перекладу (налаштування → Слова-винятки) — завжди конвертуємо, навіть без ручного перемикання і попри звичайну евристику.
+            // У списку може бути і «gta» (що отримати), і «пеф» (як воно набирається) — обидва варіанти працюють
+            bool forced = !excepted && (_force.Contains(altFixed) || TypedForced(curFixed, altFixed, curIsUa));
+            bool layout = !excepted && (forced || !manual && _detector.ShouldConvert(curFixed, altFixed, curIsUa, ctxUa, ctxEn));
             if (!layout && fix == CaseFix.TwoCaps && !_detector.IsKnownWord(curFixed, curIsUa)) fix = CaseFix.None;
             if (fix == CaseFix.None && WantsSentenceCap(w, layout ? altText : curText)) fix = CaseFix.Sentence;
             if (!layout && fix == CaseFix.None)
@@ -214,7 +287,7 @@ internal sealed class Converter
             // Скасування лише великої літери не повинно додавати слово у винятки
             w.AutoOriginal = layout || fix != CaseFix.Sentence ? curText.ToLowerInvariant() : null;
             ApplyCaseFix(w.Keys, fix);
-            Toggle(w, fg, withPrev, layout);
+            Toggle(w, fg, withPrev, layout, spell: layout);
             if (fix == CaseFix.Caps) TurnCapsOff();
             w.AutoConverted = true;
             w.PrevConverted = withPrev;
@@ -227,6 +300,58 @@ internal sealed class Converter
         if (corrected) Corrected?.Invoke();
         return "";
     }
+
+    // ---------- Пісочниця «Перевірка» ----------
+
+    /// <summary>
+    /// Для вкладки «Перевірка» в налаштуваннях: що станеться з цим словом/текстом і чому —
+    /// без реального введення, лише за символами (без клавіш і реальної розкладки на екрані).
+    /// Правила з контекстом речення (велика літера на початку речення) тут не враховуються.
+    /// </summary>
+    public (string Result, string Reason) Explain(string raw)
+    {
+        string curText = raw.Trim();
+        if (curText.Length == 0) return (raw, "Порожньо — нічого перевіряти.");
+        if (curText.Any(char.IsWhiteSpace))
+            return (curText, "Пісочниця перевіряє одне слово за раз — введіть без пробілів.");
+
+        string altText = _layouts.ConvertText(curText, out bool toUa);
+        bool curIsUa = !toUa;
+
+        if (curText.Any(char.IsDigit) || curText.Contains('@'))
+            return (curText, "Є цифри чи «@» — мову не чіпаємо.");
+        if (_settings.SkipPasswords && PasswordGuard.LooksLikeSecret(curText))
+            return (curText, "Схоже на пароль (цифри й літери впереміш) — не чіпаємо.");
+        if (_exceptions.Blocks(curText))
+            return (curText, "Слово у списку винятків — мову й регістр не чіпаємо (велику літеру на початку речення — так, тут не показано).");
+        if (LooksLikeFileOrDomain(curText) || (HasInnerPunct(curText) && !altText.All(IsWordChar)))
+            return (curText, "Схоже на ім'я файлу чи домен (крапка між літерами) — мову не чіпаємо.");
+
+        if (_force.Contains(altText.ToLowerInvariant()) || TypedForced(curText, altText, curIsUa))
+            return (altText, "У списку примусового перекладу (Слова-винятки → Примусовий переклад) — перекладаємо завжди.");
+
+        if (curIsUa && (_settings.FixApostrophe || _settings.FixG))
+        {
+            var fixedWord = _detector.FixSpelling(curText.TrimEnd(".,!?;:\")»".ToCharArray()), '\'', _settings.FixApostrophe, _settings.FixG);
+            if (fixedWord != null) return (fixedWord, "Апостроф чи «ґ» за словником.");
+        }
+
+        if (_detector.ShouldConvert(curText, altText, curIsUa))
+            return (curIsUa ? altText : SpellUa(altText) ?? altText, curIsUa ? "Розпізнано як англійське слово — перекладемо на EN." : "Розпізнано як українське слово — перекладемо на UA.");
+
+        if (_settings.FixCaps && (IsCapsPattern(curText) || IsCapsPattern(altText)))
+            return (SwapCase(curText), "Схоже на випадковий Caps Lock (пРИВІТ) — виправимо регістр.");
+        if (_settings.FixTwoCaps && (IsTwoCapsPattern(curText) || IsTwoCapsPattern(altText)) && _detector.IsKnownWord(curText, curIsUa))
+            return (SwapSecondLetter(curText), "Дві великі літери на початку (ПРивіт) — виправимо другу.");
+
+        return (curText, "Жодне правило не спрацювало — лишаємо як набрано.");
+    }
+
+    private static string SwapCase(string s) => new string(s.Select(c =>
+        char.IsUpper(c) ? char.ToLower(c) : char.IsLower(c) ? char.ToUpper(c) : c).ToArray());
+
+    private static string SwapSecondLetter(string s) => s.Length < 2 ? s
+        : s.Substring(0, 1) + (char.IsUpper(s[1]) ? char.ToLower(s[1]) : char.ToUpper(s[1])) + s.Substring(2);
 
     // ---------- Автозаміна ----------
 
@@ -579,6 +704,23 @@ internal sealed class Converter
         return ch is "'" or "’" or "ʼ" ? ch[0] : '\'';
     }
 
+    /// <summary>
+    /// У списку примусових записано саме набране кирилицею «пеф» (а не «gta»). Рахуємо лише кирилицю, яка не є
+    /// українським словом, і лише коли переклад — латинські літери: так «gta», набране правильно, не стане «пеф».
+    /// </summary>
+    private bool TypedForced(string cur, string alt, bool curIsUa) =>
+        curIsUa && _force.Contains(cur) && !_detector.IsKnownWord(cur, true)
+        && alt.TrimEnd(".,!?;:\")»".ToCharArray()).All(c => c < 128 && char.IsLetter(c));
+
+    /// <summary>Апостроф і ґ за словником (з урахуванням налаштувань) для слова з можливими розділовими знаками в кінці.</summary>
+    private string? SpellUa(string text)
+    {
+        if (!_settings.FixApostrophe && !_settings.FixG) return null;
+        string core = text.TrimEnd(".,!?;:\")»".ToCharArray());
+        var f = _detector.FixSpelling(core, ApostropheChar(), _settings.FixApostrophe, _settings.FixG);
+        return f == null || f.Length < core.Length ? null : f + text.Substring(core.Length);
+    }
+
     /// <summary>Запасний шлях (якщо хук не затримав пробіл): «мясо » → «м'ясо ».</summary>
     private bool TryApostrophe(WordBuffer w, string text)
     {
@@ -721,11 +863,13 @@ internal sealed class Converter
     }
 
     /// <summary>Перемикає слово (і за потреби попереднє однобуквене) в іншу розкладку на екрані.</summary>
-    private void Toggle(WordBuffer w, IntPtr fg, bool withPrev, bool switchLayout, IntPtr? to = null)
+    private string Toggle(WordBuffer w, IntPtr fg, bool withPrev, bool switchLayout, IntPtr? to = null, bool spell = false)
     {
         var shownNow = w.Keys[w.Keys.Count - 1].Shown;
         var target = to ?? (switchLayout ? _layouts.Other(shownNow) : shownNow);
-        int erase = w.Trailing.Count;
+        // Якщо раніше разом із перекладом вставили апостроф — на екрані на стільки символів більше
+        int erase = w.Trailing.Count + w.SpellExtra;
+        if (w.SpellExtra > 0) { w.SpellExtra = 0; w.ScreenText = null; }
         var text = new System.Text.StringBuilder();
 
         var all = new List<KeyStroke>();
@@ -739,6 +883,15 @@ internal sealed class Converter
             text.Append(_layouts.CharFor(k.Vk, k.Scan, k.Mods, target) ?? shown);
             if (withPrev && i == 0) { text.Append(' '); erase++; }
         }
+        string wordText = text.ToString();
+        // Переклад на українську: одразу з апострофом і ґ за словником (vzx → м'яч, а не «мяч»)
+        if (spell && !withPrev && target == _layouts.Ua && SpellUa(wordText) is { } spelled)
+        {
+            w.SpellExtra = spelled.Length - wordText.Length;
+            w.ScreenText = spelled;
+            wordText = spelled;
+            text.Clear().Append(spelled);
+        }
         text.Append(w.Trailing.ToArray());
 
         var inputs = new List<Native.INPUT>();
@@ -750,6 +903,7 @@ internal sealed class Converter
         if (withPrev && w.Prev != null && w.Recent.Count > 0)
             w.Recent[w.Recent.Count - 1] = _layouts.CharFor(w.Prev.Vk, w.Prev.Scan, w.Prev.Mods, target) ?? w.Recent[w.Recent.Count - 1];
         if (switchLayout) SwitchLayout(fg, target);
+        return wordText;
     }
 
     // ---------- Виділений текст ----------
@@ -862,12 +1016,12 @@ internal sealed class Converter
 
             uint seq = Native.GetClipboardSequenceNumber();
             SendChord(VK_CONTROL, VK_C, shifts);
-            if (!await WaitClipboardChange(seq, 700)) { backup.Restore(); return; }
+            if (!await WaitClipboardChange(seq, 700)) { backup.Restore(); _extTail = null; return; }
 
             string? text = TryGetText();
             // Деякі редактори (VS Code тощо) без виділення копіюють увесь рядок — такий випадок пропускаємо
             bool wholeLineCopy = text != null && text.EndsWith("\n") && text.IndexOf('\n') == text.Length - 1;
-            if (text == null || text.Length == 0 || wholeLineCopy) { backup.Restore(); return; }
+            if (text == null || text.Length == 0 || wholeLineCopy) { backup.Restore(); _extTail = null; return; }
 
             string converted = _layouts.ConvertText(text, out bool toUa);
             if (converted != text)
@@ -881,6 +1035,7 @@ internal sealed class Converter
             }
             backup.Restore();
             _monitor.ResetWord();
+            _extTail = converted; _extTick = Environment.TickCount; _extFg = fg;
         }
         catch { /* не заважаємо роботі користувача */ }
         finally { RestoreShifts(shifts); _busy = false; }
@@ -968,6 +1123,9 @@ internal sealed class Converter
             {
                 var d = new DataObject();
                 d.SetData(DataFormats.UnicodeText, s);
+                // Службовий вміст — не в історію буфера (Win+V) і не в хмарний буфер
+                d.SetData("CanIncludeInClipboardHistory", new System.IO.MemoryStream(BitConverter.GetBytes(0)));
+                d.SetData("CanUploadToCloudClipboard", new System.IO.MemoryStream(BitConverter.GetBytes(0)));
                 Clipboard.SetDataObject(d, true);
                 return;
             }
@@ -1031,12 +1189,86 @@ internal sealed class Converter
     private static void Send(List<Native.INPUT> inputs, bool guard = true)
     {
         if (inputs.Count == 0) return;
+        if (inputs.Any(IsUnicode) && PasteTarget()) { SendViaPaste(inputs); return; }
         // Word, Excel, Google Docs: перший Backspace одразу після їхньої автозаміни (велика літера на початку речення)
         // не стирає символ, а скасовує автозаміну — і одна літера лишається («Мм'ясо»).
         // Тому спершу друкуємо пробіл і стираємо його: після цього всі Backspace стирають звичайно.
         if (guard && inputs[0].U.ki.wVk == VK_BACK && (inputs[0].U.ki.dwFlags & Native.KEYEVENTF_KEYUP) == 0)
             inputs.InsertRange(0, new[] { Unicode(' ', false), Unicode(' ', true), Key(VK_BACK, false), Key(VK_BACK, true) });
         Native.SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<Native.INPUT>());
+    }
+
+    private static bool IsUnicode(Native.INPUT i) => (i.U.ki.dwFlags & Native.KEYEVENTF_UNICODE) != 0;
+
+    /// <summary>
+    /// Новий Блокнот Windows 11 (поле RichEditD2DPT): його автовиправлення ламає швидко надіслані символи
+    /// («руддщ» → «llllo» замість «hello») — відома вада, так само поводиться AutoHotkey. Туди текст вставляємо з буфера.
+    /// </summary>
+    private static bool PasteTarget()
+    {
+        try { return Native.ClassName(Native.FocusWindow(Native.GetForegroundWindow())) == "RichEditD2DPT"; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Клавіші (Backspace тощо) — як є, а текст — повідомленням WM_PASTE прямо в поле. Клавіші тут не годяться:
+    /// Блокнот обробляє надіслану серію із запізненням — символи стають останнім, а Ctrl «відпускається» раніше за V.
+    /// Перед вставкою чекаємо, поки поле справді стерло символи (за довжиною тексту), і лише тоді вставляємо.
+    /// </summary>
+    private static void SendViaPaste(List<Native.INPUT> inputs)
+    {
+        const uint WM_GETTEXTLENGTH = 0x000E, WM_PASTE = 0x0302;
+        var field = Native.FocusWindow(Native.GetForegroundWindow());
+        var keys = new List<Native.INPUT>();
+        var text = new System.Text.StringBuilder();
+        ClipboardBackup? backup = null;
+        long? expectLen = null;
+        bool newlines = inputs.Any(i => i.U.ki.wVk == VK_RETURN); // Shift+Enter з AddText — Shift не потрібен
+
+        void FlushKeys()
+        {
+            if (keys.Count == 0) return;
+            long? before = Native.SendMessageSafe(field, WM_GETTEXTLENGTH, 200);
+            int backs = keys.Count(k => k.U.ki.wVk == VK_BACK && (k.U.ki.dwFlags & Native.KEYEVENTF_KEYUP) == 0);
+            bool onlyBacks = keys.All(k => k.U.ki.wVk == VK_BACK);
+            Native.SendInput((uint)keys.Count, keys.ToArray(), Marshal.SizeOf<Native.INPUT>());
+            keys.Clear();
+            // Поле не повідомляє довжину (0/немає відповіді) — просто даємо йому трохи часу
+            expectLen = before is > 0 && onlyBacks ? before - backs : null;
+            if (expectLen == null) Thread.Sleep(40);
+        }
+        void FlushText()
+        {
+            if (text.Length == 0) return;
+            // Чекаємо, поки Блокнот обробить Backspace (до 400 мс), інакше вставка опиниться перед ними
+            int waited = 0;
+            long? lenNow = null;
+            if (expectLen != null)
+                for (; waited < 400; waited += 10)
+                {
+                    lenNow = Native.SendMessageSafe(field, WM_GETTEXTLENGTH, 200);
+                    if (lenNow == null || lenNow <= expectLen) break;
+                    Thread.Sleep(10);
+                }
+            expectLen = null;
+            backup ??= ClipboardBackup.Save();
+            TrySetText(text.ToString());
+            text.Clear();
+            Native.SendMessageSafe(field, WM_PASTE, 500); // синхронно: після повернення поле вже вставило текст
+        }
+
+        foreach (var i in inputs)
+        {
+            ushort vk = i.U.ki.wVk;
+            bool up = (i.U.ki.dwFlags & Native.KEYEVENTF_KEYUP) != 0;
+            if (IsUnicode(i)) { FlushKeys(); if (!up) text.Append((char)i.U.ki.wScan); }
+            else if (vk == VK_RETURN) { FlushKeys(); if (!up) text.Append("\r\n"); } // Shift+Enter з AddText — новий рядок у вставці
+            else if (vk == VK_SHIFT && newlines) { }
+            else { FlushText(); keys.Add(i); }
+        }
+        FlushText();
+        FlushKeys();
+        backup?.Restore();
     }
 }
 
