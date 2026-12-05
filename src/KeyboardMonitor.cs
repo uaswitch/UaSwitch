@@ -160,7 +160,10 @@ internal sealed class KeyboardMonitor : IDisposable
         {
             try { HookThread(started); }
             catch (Exception ex) { Log.Write($"ПОМИЛКА (потік хуків): {ex}"); started.Set(); }
-        }) { IsBackground = true, Name = "UaSwitch hooks" };
+        }) { IsBackground = true, Name = "UaSwitch hooks",
+             // Windows чекає відповіді хука на КОЖНЕ натискання й рух миші; коли гра вантажить процесор,
+             // потік зі звичайним пріоритетом стоїть у черзі — і ввід у грі «підвисає». Тому найвищий пріоритет.
+             Priority = ThreadPriority.Highest };
         _thread.Start();
         started.Wait();
         if (_kbHook == IntPtr.Zero)
@@ -183,12 +186,57 @@ internal sealed class KeyboardMonitor : IDisposable
             started.Set();
             while (Native.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_HOOKS)
+                {
+                    if (msg.wParam != IntPtr.Zero) InstallHooks(); else RemoveHooks();
+                    continue;
+                }
                 Native.TranslateMessage(ref msg);
                 Native.DispatchMessage(ref msg);
             }
-            Native.UnhookWindowsHookEx(_kbHook);
-            Native.UnhookWindowsHookEx(_mouseHook);
+            RemoveHooks();
         }
+    }
+
+    private const uint WM_HOOKS = 0x8000 + 0x55; // WM_APP + 0x55
+    private volatile bool _hooksWanted = true;
+
+    /// <summary>Чи стоять зараз перехоплення клавіатури й миші.</summary>
+    public bool HooksActive => _hooksWanted;
+
+    /// <summary>
+    /// Повністю зняти (false) чи повернути (true) перехоплення клавіатури й миші. Знімаємо в іграх на весь екран
+    /// і в програмах-виключеннях: тоді жодне натискання чи рух миші взагалі не проходить через UaSwitch.
+    /// </summary>
+    public void SetHooksActive(bool on)
+    {
+        if (_hooksWanted == on || _threadId == 0) return;
+        _hooksWanted = on;
+        Native.PostThreadMessage(_threadId, WM_HOOKS, (IntPtr)(on ? 1 : 0), IntPtr.Zero);
+    }
+
+    private void InstallHooks()
+    {
+        var mod = Native.GetModuleHandle(null);
+        if (_kbHook == IntPtr.Zero) _kbHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _kbProc, mod, 0);
+        if (_mouseHook == IntPtr.Zero) _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, mod, 0);
+        // Поки хуків не було, клавіші могли натиснути й відпустити — беремо стан із системи
+        _shift = (Native.GetAsyncKeyState(0x10) & 0x8000) != 0;
+        _ctrl = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0;
+        _alt = (Native.GetAsyncKeyState(0x12) & 0x8000) != 0;
+        _win = (Native.GetAsyncKeyState(0x5B) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x5C) & 0x8000) != 0;
+        _caps = (Native.GetKeyState((int)VK_CAPITAL) & 1) != 0;
+        _capsHeld = _capsSwallowed = false;
+        _lastTap = Mod.None;
+        _downMod = Mod.None;
+        _exclHwnd = IntPtr.Zero;
+        ResetWord();
+    }
+
+    private void RemoveHooks()
+    {
+        if (_kbHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(_kbHook); _kbHook = IntPtr.Zero; }
+        if (_mouseHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
     }
 
     public void Dispose()

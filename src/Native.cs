@@ -235,7 +235,31 @@ internal static class Native
     /// </summary>
     public static bool FullScreenAppRunning()
     {
-        try { return SHQueryUserNotificationState(out int st) == 0 && (st == 2 || st == 3); }
+        try { if (SHQueryUserNotificationState(out int st) == 0 && (st == 2 || st == 3)) return true; }
+        catch { }
+        return ForegroundCoversMonitor();
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+
+    /// <summary>Вікно без рамки на весь монітор (так працює більшість сучасних ігор у режимі «вікно на весь екран»).</summary>
+    private static bool ForegroundCoversMonitor()
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            // Розгорнуте вікно (Word, браузер) при панелі задач, що ховається, теж займає весь монітор — це не гра
+            if (fg == IntPtr.Zero || IsZoomed(fg) || !GetWindowRect(fg, out var r)) return false;
+            string cls = ClassName(fg);
+            if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Windows.UI.Core.CoreWindow") return false; // робочий стіл, панель задач
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (!GetMonitorInfo(MonitorFromWindow(fg, 2), ref mi)) return false;
+            return r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top && r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
+        }
         catch { return false; }
     }
 

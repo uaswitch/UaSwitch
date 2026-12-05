@@ -108,7 +108,7 @@ internal sealed class SettingsForm : Form
 
         // ---- Програми ----
         var apps = Page("Програми");
-        AddLabel(apps, "Автоматичне виправлення вимкнено в цих програмах:");
+        AddLabel(apps, "У цих програмах UaSwitch повністю відключається (сюди — ігри у вікні):");
         foreach (var a in _s.ExcludedAppList) _apps.Items.Add(a);
         foreach (var name in RunningApps()) _appInput.Items.Add(name);
         ListEditor(apps, _apps, _appInput, () => _appInput.Text, Save, 150);
@@ -191,7 +191,7 @@ internal sealed class SettingsForm : Form
         // ---- Додатково ----
         var extra = Page("Додатково");
         _manual = Check(extra, "Не перекладати перше слово після ручного перемикання мови", _s.RespectManual);
-        _games = Check(extra, "Пауза в іграх та інших програмах на весь екран", _s.PauseInGames);
+        _games = Check(extra, "Пауза в іграх та програмах на весь екран (UaSwitch повністю відключається)", _s.PauseInGames);
         _sticky = Check(extra, "Не показувати вікно «Залипання клавіш» після подвійних Shift", _s.NoStickyPrompt);
         AddLabel(extra, "\nЯкщо в системі є ще російська (чи білоруська) розкладка:");
         _cyrEn = Check(extra, "Англійське слово, набране нею, виправляти  (руддщ → hello)", _s.FixOtherCyrillic);
