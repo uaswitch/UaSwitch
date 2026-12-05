@@ -266,10 +266,16 @@ internal sealed class TrayApp : ApplicationContext
     /// У грі на весь екран (якщо ввімкнено паузу) і в програмах-виключеннях перехоплення клавіатури й миші знімаємо
     /// повністю — інакше кожне натискання й рух миші в грі чекали б на UaSwitch (фризи під навантаженням).
     /// </summary>
+    private int _suspendTicks;
+
     private void UpdateHooks()
     {
         var fg = Native.GetForegroundWindow();
         bool suspend = fg != IntPtr.Zero && (GamePaused() || _converter.IsExcludedApp(fg, out _));
+        // Знімаємо, лише коли умова тримається ~0,5 с (4 такти по 150 мс): службові вікна на мить
+        // розгортаються на весь екран (перемикання вікон). Повертаємо — одразу.
+        _suspendTicks = suspend ? _suspendTicks + 1 : 0;
+        if (suspend && _suspendTicks < 4) return;
         if (suspend == !_monitor.HooksActive) return;
         _monitor.SetHooksActive(!suspend);
         Log.Write(suspend ? "Перехоплення знято: гра на весь екран чи програма-виняток" : "Перехоплення повернуто");
