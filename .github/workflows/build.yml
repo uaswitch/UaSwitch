@@ -1,0 +1,69 @@
+# Збирає UaSwitch.exe і архів релізу на GitHub — так само, як локально (src/build.sh, src/package.sh).
+# Артефакт «UaSwitch-win» — вміст архіву релізу (exe + README + ліцензії); саме його підписуватиме SignPath.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: .NET SDK (компілятор Roslyn)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Референсні збірки .NET Framework 4.8 (mono-devel)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mono-devel zip
+          test -f /usr/lib/mono/4.8-api/mscorlib.dll
+
+      - name: Збірка
+        run: bash src/build.sh
+
+      - name: Пакування
+        run: bash src/package.sh
+
+      - name: Контрольна сума
+        run: sha256sum out/UaSwitch.exe | tee out/package-sha256.txt
+
+      - name: Артефакт для підпису
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: UaSwitch-win
+          path: out/package/
+          if-no-files-found: error
+
+      # Після схвалення SignPath Foundation розкоментувати (ідентифікатори — з кабінету SignPath,
+      # токен — у Settings → Secrets → SIGNPATH_API_TOKEN). Кожен підпис вручну затверджує мейнтейнер.
+      # - name: Підпис (SignPath)
+      #   if: startsWith(github.ref, 'refs/tags/v')
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: '<ORGANIZATION_ID>'
+      #     project-slug: 'UaSwitch'
+      #     signing-policy-slug: 'release-signing'
+      #     artifact-configuration-slug: 'initial'
+      #     github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      #     wait-for-completion: true
+      #     output-artifact-directory: out/signed
+      #
+      # - name: Підписаний архів
+      #   if: startsWith(github.ref, 'refs/tags/v')
+      #   uses: actions/upload-artifact@v4
+      #   with:
+      #     name: UaSwitch-win-signed
+      #     path: out/signed/
