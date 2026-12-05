@@ -1123,6 +1123,9 @@ internal sealed class Converter
             {
                 var d = new DataObject();
                 d.SetData(DataFormats.UnicodeText, s);
+                // Службовий вміст — не в історію буфера (Win+V) і не в хмарний буфер
+                d.SetData("CanIncludeInClipboardHistory", new System.IO.MemoryStream(BitConverter.GetBytes(0)));
+                d.SetData("CanUploadToCloudClipboard", new System.IO.MemoryStream(BitConverter.GetBytes(0)));
                 Clipboard.SetDataObject(d, true);
                 return;
             }
@@ -1186,12 +1189,78 @@ internal sealed class Converter
     private static void Send(List<Native.INPUT> inputs, bool guard = true)
     {
         if (inputs.Count == 0) return;
+        if (inputs.Any(IsUnicode) && PasteTarget()) { SendViaPaste(inputs); return; }
         // Word, Excel, Google Docs: перший Backspace одразу після їхньої автозаміни (велика літера на початку речення)
         // не стирає символ, а скасовує автозаміну — і одна літера лишається («Мм'ясо»).
         // Тому спершу друкуємо пробіл і стираємо його: після цього всі Backspace стирають звичайно.
         if (guard && inputs[0].U.ki.wVk == VK_BACK && (inputs[0].U.ki.dwFlags & Native.KEYEVENTF_KEYUP) == 0)
             inputs.InsertRange(0, new[] { Unicode(' ', false), Unicode(' ', true), Key(VK_BACK, false), Key(VK_BACK, true) });
         Native.SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<Native.INPUT>());
+    }
+
+    private static bool IsUnicode(Native.INPUT i) => (i.U.ki.dwFlags & Native.KEYEVENTF_UNICODE) != 0;
+
+    /// <summary>
+    /// Новий Блокнот Windows 11 (поле RichEditD2DPT): його автовиправлення ламає швидко надіслані символи
+    /// («руддщ» → «llllo» замість «hello») — відома вада, так само поводиться AutoHotkey. Туди текст вставляємо з буфера.
+    /// </summary>
+    private static bool PasteTarget()
+    {
+        try { return Native.ClassName(Native.FocusWindow(Native.GetForegroundWindow())) == "RichEditD2DPT"; }
+        catch { return false; }
+    }
+
+    /// <summary>Клавіші (Backspace тощо) — як є, а набір тексту — одним Ctrl+V; буфер обміну потім повертаємо.</summary>
+    private static void SendViaPaste(List<Native.INPUT> inputs)
+    {
+        var keys = new List<Native.INPUT>();
+        var text = new System.Text.StringBuilder();
+        ClipboardBackup? backup = null;
+
+        void FlushKeys()
+        {
+            if (keys.Count == 0) return;
+            Native.SendInput((uint)keys.Count, keys.ToArray(), Marshal.SizeOf<Native.INPUT>());
+            keys.Clear();
+        }
+        void FlushText()
+        {
+            if (text.Length == 0) return;
+            backup ??= ClipboardBackup.Save();
+            TrySetText(text.ToString());
+            text.Clear();
+            var v = new List<Native.INPUT> { Key(VK_CONTROL, false), Key(0x56, false), Key(0x56, true), Key(VK_CONTROL, true) };
+            Native.SendInput((uint)v.Count, v.ToArray(), Marshal.SizeOf<Native.INPUT>());
+        }
+
+        foreach (var i in inputs)
+        {
+            ushort vk = i.U.ki.wVk;
+            bool up = (i.U.ki.dwFlags & Native.KEYEVENTF_KEYUP) != 0;
+            if (IsUnicode(i)) { FlushKeys(); if (!up) text.Append((char)i.U.ki.wScan); }
+            else if (vk == VK_RETURN) { FlushKeys(); if (!up) text.Append("\r\n"); } // Shift+Enter з AddText — новий рядок у вставці
+            else if (vk == VK_SHIFT && text.Length > 0) { }
+            else { FlushText(); keys.Add(i); }
+        }
+        FlushText();
+        FlushKeys();
+        if (backup != null) RestoreLater(backup);
+    }
+
+    /// <summary>Програма читає буфер, коли дійде до Ctrl+V, — тож повертаємо старий вміст трохи згодом.</summary>
+    private static void RestoreLater(ClipboardBackup backup)
+    {
+        var ctx = SynchronizationContext.Current;
+        Task.Delay(500).ContinueWith(_ =>
+        {
+            if (ctx != null) ctx.Post(__ => backup.Restore(), null);
+            else
+            {
+                var t = new Thread(backup.Restore);
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+            }
+        });
     }
 }
 
