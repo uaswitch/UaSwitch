@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Збирання UaSwitch.exe під .NET Framework 4.8 (вбудований у Windows 10/11).
 # Потрібно: .NET SDK (компілятор Roslyn) + референсні збірки Mono (пакет mono-devel).
+# Так само збирає GitHub Actions (.github/workflows/build.yml) — на Ubuntu 24.04.
 set -euo pipefail
 cd "$(dirname "$0")"
-R=/usr/lib/mono/4.8-api
-CSC=$(ls /usr/lib/dotnet/sdk/*/Roslyn/bincore/csc.dll | head -1)
+R=${REFS:-/usr/lib/mono/4.8-api}
+# dotnet може стояти в /usr/lib/dotnet (пакет Ubuntu) чи /usr/share/dotnet (раннер GitHub)
+DOTNET_DIR=$(dirname "$(readlink -f "$(command -v dotnet)")")
+CSC=$(ls "$DOTNET_DIR"/sdk/*/Roslyn/bincore/csc.dll | sort -V | tail -1)
 mkdir -p ../out
 dotnet "$CSC" -nologo -noconfig -nostdlib+ -target:winexe -langversion:latest -nullable:enable \
   -optimize+ -platform:anycpu -win32manifest:app.manifest -win32icon:app.ico \

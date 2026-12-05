@@ -192,7 +192,7 @@ internal sealed class SettingsForm : Form
         var extra = Page("Додатково");
         _manual = Check(extra, "Не перекладати перше слово після ручного перемикання мови", _s.RespectManual);
         _games = Check(extra, "Пауза в іграх та програмах на весь екран (UaSwitch повністю відключається)", _s.PauseInGames);
-        _sticky = Check(extra, "Не показувати вікно «Залипання клавіш» після подвійних Shift", _s.NoStickyPrompt);
+        _sticky = Check(extra, "Не показувати вікно «Залипання клавіш» після подвійних Shift  (системний параметр — лише поки працює UaSwitch)", _s.NoStickyPrompt);
         AddLabel(extra, "\nЯкщо в системі є ще російська (чи білоруська) розкладка:");
         _cyrEn = Check(extra, "Англійське слово, набране нею, виправляти  (руддщ → hello)", _s.FixOtherCyrillic);
         _cyrUa = Check(extra, "Українське слово, набране нею, виправляти  (привыт → привіт) — бета", _s.FixUaInRu);
