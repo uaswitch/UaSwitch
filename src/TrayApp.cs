@@ -143,7 +143,7 @@ internal sealed class TrayApp : ApplicationContext
         _monitor.Start();
 
         _timer = new System.Windows.Forms.Timer { Interval = 150 };
-        _timer.Tick += (_, _) => { TrackForegroundApp(); ApplyAppLanguage(); _monitor.RefreshExcluded(); UpdateIcon(); };
+        _timer.Tick += (_, _) => { TrackForegroundApp(); ApplyAppLanguage(); _monitor.RefreshExcluded(); UpdateHooks(); UpdateIcon(); };
         _timer.Start();
 
         // Автоперевірка оновлень (якщо ввімкнена): через хвилину після старту, далі раз на добу
@@ -260,6 +260,19 @@ internal sealed class TrayApp : ApplicationContext
             Converter.SwitchLayout(fg, target);
             Log.Write($"Мова для програми: {code}");
         }
+    }
+
+    /// <summary>
+    /// У грі на весь екран (якщо ввімкнено паузу) і в програмах-виключеннях перехоплення клавіатури й миші знімаємо
+    /// повністю — інакше кожне натискання й рух миші в грі чекали б на UaSwitch (фризи під навантаженням).
+    /// </summary>
+    private void UpdateHooks()
+    {
+        var fg = Native.GetForegroundWindow();
+        bool suspend = fg != IntPtr.Zero && (GamePaused() || _converter.IsExcludedApp(fg, out _));
+        if (suspend == !_monitor.HooksActive) return;
+        _monitor.SetHooksActive(!suspend);
+        Log.Write(suspend ? "Перехоплення знято: гра на весь екран чи програма-виняток" : "Перехоплення повернуто");
     }
 
     /// <summary>Гра чи інша програма на весь екран — повна пауза (якщо ввімкнено).</summary>
