@@ -4,6 +4,8 @@
 
 **[⬇ Завантажити останню версію](../../releases/latest)** · **[сторінка програми](https://uaswitch.github.io/UaSwitch/)** · [Code signing policy](CODE_SIGNING.md)
 
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (application submitted).
+
 **Мінімалістичний, але повноцінний:** один файл менше 1 МБ, без встановлення й без інтернету — і при цьому автовиправлення розкладки, апострофи, коми, регістр і пробіли. Безкоштовно, відкритий код, без реклами.
 
 
