@@ -1250,7 +1250,6 @@ internal sealed class Converter
                     if (lenNow == null || lenNow <= expectLen) break;
                     Thread.Sleep(10);
                 }
-            Log.Write($"Блокнот: вставка {text.Length} симв. (довжина {lenNow?.ToString() ?? "?"}, чекали {expectLen?.ToString() ?? "-"}, {waited} мс)");
             expectLen = null;
             backup ??= ClipboardBackup.Save();
             TrySetText(text.ToString());
