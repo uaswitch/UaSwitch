@@ -251,6 +251,7 @@ footer a{color:inherit}
           <tr><th>Автовиправлення УКР ↔ АНГЛ</th><td class="us yes">Так</td><td class="no">Ні, лише RU ↔ EN</td><td class="no">Ні, EN / RU / DE</td><td class="yes">Так</td></tr>
           <tr><th>Відкритий код</th><td class="us yes">Так, MIT</td><td class="no">Ні</td><td class="no">Ні</td><td>Відкритий, без ліцензії</td></tr>
           <tr><th>Розробник</th><td class="us">Україна</td><td>Яндекс (під санкціями в Україні)</td><td>Російський</td><td>Україна</td></tr>
+          <tr><th>Темна тема, вигляд Windows 11</th><td class="us yes">Так</td><td class="no">Ні</td><td class="no">Ні</td><td>—</td></tr>
           <tr><th>Підхід</th><td class="us">Лише набір тексту</td><td>—</td><td>—</td><td>Комбайн: голос, переклад, буфер обміну</td></tr>
         </tbody>
       </table>
@@ -287,8 +288,8 @@ footer a{color:inherit}
     <div class="settings-row">
       <div>
         <h2>Прості налаштування</h2>
-        <p class="sub">Подвійний клік по іконці відкриває вікно налаштувань. Кожну функцію можна вимкнути окремо, а зміни діють одразу — без кнопки «Зберегти».</p>
-        <p class="sub" style="font-size:15px">Вкладки «Програми» і «Слова-винятки» дозволяють вказати, де і що програма не повинна виправляти. А меню іконки має пункт «Не виправляти в цій програмі».</p>
+        <p class="sub">Подвійний клік по іконці відкриває налаштування в стилі Windows 11: розділи в бічному меню, світла чи темна тема. Кожну функцію можна вимкнути окремо, а зміни діють одразу — без кнопки «Зберегти».</p>
+        <p class="sub" style="font-size:15px">У «Програмах» і «Словах-винятках» вказуєте, де і що не виправляти, а які короткі слова (<code>gta</code>) перекладати завжди. «Перевірка» покаже, що програма зробить зі словом і чому, а «Статистика» — скільки слів уже виправлено. Усе зберігається лише на вашому комп'ютері.</p>
       </div>
       <div class="gallery">
         <div class="seg" role="tablist">
@@ -296,11 +297,13 @@ footer a{color:inherit}
           <button role="tab" aria-selected="false" data-img="screen-hotkeys.png" data-alt="Вкладка «Гарячі клавіші»">Гарячі клавіші</button>
           <button role="tab" aria-selected="false" data-img="screen-apps.png" data-alt="Вкладка «Програми»">Програми</button>
           <button role="tab" aria-selected="false" data-img="screen-replace.png" data-alt="Вкладка «Автозаміна»">Автозаміна</button>
-          <button role="tab" aria-selected="false" data-img="screen-look.png" data-alt="Вкладка «Вигляд»">Вигляд</button>
-          <button role="tab" aria-selected="false" data-img="screen-extra.png" data-alt="Вкладка «Додатково»">Додатково</button>
+          <button role="tab" aria-selected="false" data-img="screen-look.png" data-alt="Розділ «Вигляд»: тема, іконка, мітка мови">Вигляд</button>
+          <button role="tab" aria-selected="false" data-img="screen-dark.png" data-alt="Налаштування в темній темі">Темна тема</button>
+          <button role="tab" aria-selected="false" data-img="screen-stats.png" data-alt="Розділ «Статистика»: графік виправлень за 14 днів">Статистика</button>
+          <button role="tab" aria-selected="false" data-img="screen-extra.png" data-alt="Розділ «Додатково»">Додатково</button>
           <button role="tab" aria-selected="false" data-img="screen-menu.png" data-alt="Меню іконки">Меню іконки</button>
         </div>
-        <img id="shot" class="shot" src="screen-general.png" alt="Вкладка «Загальне»" width="510" height="626" loading="lazy">
+        <img id="shot" class="shot" src="screen-general.png" alt="Розділ «Загальне»" width="977" height="927" loading="lazy">
       </div>
     </div>
   </section>
