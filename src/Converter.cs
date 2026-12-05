@@ -1210,27 +1210,52 @@ internal sealed class Converter
         catch { return false; }
     }
 
-    /// <summary>Клавіші (Backspace тощо) — як є, а набір тексту — одним Ctrl+V; буфер обміну потім повертаємо.</summary>
+    /// <summary>
+    /// Клавіші (Backspace тощо) — як є, а текст — повідомленням WM_PASTE прямо в поле. Клавіші тут не годяться:
+    /// Блокнот обробляє надіслану серію із запізненням — символи стають останнім, а Ctrl «відпускається» раніше за V.
+    /// Перед вставкою чекаємо, поки поле справді стерло символи (за довжиною тексту), і лише тоді вставляємо.
+    /// </summary>
     private static void SendViaPaste(List<Native.INPUT> inputs)
     {
+        const uint WM_GETTEXTLENGTH = 0x000E, WM_PASTE = 0x0302;
+        var field = Native.FocusWindow(Native.GetForegroundWindow());
         var keys = new List<Native.INPUT>();
         var text = new System.Text.StringBuilder();
         ClipboardBackup? backup = null;
+        long? expectLen = null;
+        bool newlines = inputs.Any(i => i.U.ki.wVk == VK_RETURN); // Shift+Enter з AddText — Shift не потрібен
 
         void FlushKeys()
         {
             if (keys.Count == 0) return;
+            long? before = Native.SendMessageSafe(field, WM_GETTEXTLENGTH, 200);
+            int backs = keys.Count(k => k.U.ki.wVk == VK_BACK && (k.U.ki.dwFlags & Native.KEYEVENTF_KEYUP) == 0);
+            bool onlyBacks = keys.All(k => k.U.ki.wVk == VK_BACK);
             Native.SendInput((uint)keys.Count, keys.ToArray(), Marshal.SizeOf<Native.INPUT>());
             keys.Clear();
+            // Поле не повідомляє довжину (0/немає відповіді) — просто даємо йому трохи часу
+            expectLen = before is > 0 && onlyBacks ? before - backs : null;
+            if (expectLen == null) Thread.Sleep(40);
         }
         void FlushText()
         {
             if (text.Length == 0) return;
+            // Чекаємо, поки Блокнот обробить Backspace (до 400 мс), інакше вставка опиниться перед ними
+            int waited = 0;
+            long? lenNow = null;
+            if (expectLen != null)
+                for (; waited < 400; waited += 10)
+                {
+                    lenNow = Native.SendMessageSafe(field, WM_GETTEXTLENGTH, 200);
+                    if (lenNow == null || lenNow <= expectLen) break;
+                    Thread.Sleep(10);
+                }
+            Log.Write($"Блокнот: вставка {text.Length} симв. (довжина {lenNow?.ToString() ?? "?"}, чекали {expectLen?.ToString() ?? "-"}, {waited} мс)");
+            expectLen = null;
             backup ??= ClipboardBackup.Save();
             TrySetText(text.ToString());
             text.Clear();
-            var v = new List<Native.INPUT> { Key(VK_CONTROL, false), Key(0x56, false), Key(0x56, true), Key(VK_CONTROL, true) };
-            Native.SendInput((uint)v.Count, v.ToArray(), Marshal.SizeOf<Native.INPUT>());
+            Native.SendMessageSafe(field, WM_PASTE, 500); // синхронно: після повернення поле вже вставило текст
         }
 
         foreach (var i in inputs)
@@ -1239,28 +1264,12 @@ internal sealed class Converter
             bool up = (i.U.ki.dwFlags & Native.KEYEVENTF_KEYUP) != 0;
             if (IsUnicode(i)) { FlushKeys(); if (!up) text.Append((char)i.U.ki.wScan); }
             else if (vk == VK_RETURN) { FlushKeys(); if (!up) text.Append("\r\n"); } // Shift+Enter з AddText — новий рядок у вставці
-            else if (vk == VK_SHIFT && text.Length > 0) { }
+            else if (vk == VK_SHIFT && newlines) { }
             else { FlushText(); keys.Add(i); }
         }
         FlushText();
         FlushKeys();
-        if (backup != null) RestoreLater(backup);
-    }
-
-    /// <summary>Програма читає буфер, коли дійде до Ctrl+V, — тож повертаємо старий вміст трохи згодом.</summary>
-    private static void RestoreLater(ClipboardBackup backup)
-    {
-        var ctx = SynchronizationContext.Current;
-        Task.Delay(500).ContinueWith(_ =>
-        {
-            if (ctx != null) ctx.Post(__ => backup.Restore(), null);
-            else
-            {
-                var t = new Thread(backup.Restore);
-                t.SetApartmentState(ApartmentState.STA);
-                t.Start();
-            }
-        });
+        backup?.Restore();
     }
 }
 

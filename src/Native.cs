@@ -145,6 +145,17 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? title);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>SendMessage з тайм-аутом (не зависаємо, якщо програма не відповідає). null — не відповіла.</summary>
+    public static long? SendMessageSafe(IntPtr hwnd, uint msg, int timeoutMs)
+    {
+        const uint SMTO_ABORTIFHUNG = 0x0002;
+        return SendMessageTimeout(hwnd, msg, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, (uint)timeoutMs, out var r) == IntPtr.Zero
+            ? null : r.ToInt64();
+    }
+
     /// <summary>Вікно з фокусом вводу (для запиту зміни мови).</summary>
     public static IntPtr FocusWindow(IntPtr fg)
     {
