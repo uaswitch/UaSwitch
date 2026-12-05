@@ -78,6 +78,12 @@ internal static class Theme
             {
                 case TextBox or ListBox or ListView or ComboBox:
                     c.BackColor = Dark ? Color.FromArgb(55, 55, 55) : Color.White; c.ForeColor = Fore;
+                    // Об'ємна рамка Fixed3D у темній темі світиться білим — там тонка
+                    if (c is TextBox tb) tb.BorderStyle = Dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
+                    if (c is ListBox lb) lb.BorderStyle = Dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
+                    if (c is ListView lv) { lv.BorderStyle = Dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D; DarkHeader(lv); }
+                    if (c is ComboBox cb) cb.FlatStyle = Dark ? FlatStyle.Flat : FlatStyle.Standard;
+                    NativeTheme(c, c is ComboBox ? "CFD" : "Explorer");
                     break;
                 case Button btn:
                     // Пласкі кнопки з тонкою рамкою, як у Windows 11 (системні 3D-сірі в темній темі виглядають чужорідно)
@@ -97,6 +103,7 @@ internal static class Theme
                     break;
                 case TabControl or TabPage or Panel or FlowLayoutPanel or GroupBox:
                     c.BackColor = surface; c.ForeColor = Fore;
+                    if (c is ScrollableControl { AutoScroll: true }) NativeTheme(c, "Explorer"); // смуга прокрутки
                     break;
                 default:
                     c.ForeColor = Fore;
@@ -104,6 +111,57 @@ internal static class Theme
             }
             if (c.HasChildren) ApplyRecursive(c.Controls, c is Card ? ControlBack : surface);
         }
+    }
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
+
+    /// <summary>
+    /// Системна тема елемента: «DarkMode_Explorer» робить темними смуги прокрутки (Windows 10 1809+),
+    /// «DarkMode_CFD» — випадний список. У світлій темі — звичайна «Explorer».
+    /// </summary>
+    private static void NativeTheme(Control c, string name)
+    {
+        void Set() { try { SetWindowTheme(c.Handle, Dark ? "DarkMode_" + name : name == "CFD" ? null : "Explorer", null); } catch { } }
+        if (c.IsHandleCreated) Set(); else c.HandleCreated += (_, _) => Set();
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ListView, object> _hooked = new();
+
+    /// <summary>
+    /// Заголовок таблиці (ListView) сам не темніє: малюємо його самі, а останню колонку розтягуємо
+    /// до правого краю, щоб не лишалося білої смуги без колонки.
+    /// </summary>
+    private static void DarkHeader(ListView lv)
+    {
+        void Stretch()
+        {
+            if (lv.Columns.Count == 0) return;
+            int used = 0;
+            for (int i = 0; i < lv.Columns.Count - 1; i++) used += lv.Columns[i].Width;
+            lv.Columns[lv.Columns.Count - 1].Width = Math.Max(60, lv.ClientSize.Width - used);
+        }
+        if (_hooked.TryGetValue(lv, out _)) { lv.Invalidate(); Stretch(); return; }
+        _hooked.Add(lv, new object());
+        lv.OwnerDraw = true;
+        lv.DrawItem += (_, e) => e.DrawDefault = true;
+        lv.DrawSubItem += (_, e) => e.DrawDefault = true;
+        lv.DrawColumnHeader += (_, e) =>
+        {
+            using (var b = new SolidBrush(Dark ? Color.FromArgb(50, 50, 50) : Color.FromArgb(245, 245, 245)))
+                e.Graphics.FillRectangle(b, e.Bounds);
+            using (var pen = new Pen(Border))
+            {
+                e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                e.Graphics.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top + 4, e.Bounds.Right - 1, e.Bounds.Bottom - 5);
+            }
+            var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", lv.Font, r, Fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        };
+        lv.Resize += (_, _) => Stretch();
+        lv.HandleCreated += (_, _) => Stretch();
+        Stretch();
     }
 
     [DllImport("dwmapi.dll")]

@@ -76,6 +76,12 @@ internal sealed class NavBar : Control
 
     protected override void OnMouseMove(MouseEventArgs e) { int h = HitTest(e.Location); if (h != _hover) { _hover = h; Invalidate(); } base.OnMouseMove(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (FindForm() is { } f) f.Deactivate += (_, _) => { _hover = -1; Invalidate(); };
+    }
     protected override void OnMouseDown(MouseEventArgs e) { int h = HitTest(e.Location); if (h >= 0) Selected = h; Focus(); base.OnMouseDown(e); }
 
     protected override bool IsInputKey(Keys k) => k is Keys.Up or Keys.Down || base.IsInputKey(k);
@@ -102,11 +108,13 @@ internal sealed class NavBar : Control
             TextRenderer.DrawText(g, "UaSwitch", head, new Rectangle(50, 18, Width - 56, 28), Theme.Fore, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
 
         var icon = IconFont();
+        // Підсвітка «під мишею» лише якщо миша справді тут (MouseLeave не приходить, коли вікно перекрили)
+        int hover = _hover >= 0 && ClientRectangle.Contains(PointToClient(Cursor.Position)) ? _hover : -1;
         for (int i = 0; i < _items.Count; i++)
         {
             var r = ItemRect(i);
             bool sel = i == _selected;
-            if (sel || i == _hover)
+            if (sel || i == hover)
             {
                 using var path = Round(r, 6);
                 using var b = new SolidBrush(sel ? Theme.NavSelected : Theme.NavHover);
@@ -118,7 +126,7 @@ internal sealed class NavBar : Control
                 using var pb = new SolidBrush(Theme.Indicator);
                 g.FillPath(pb, pill);
             }
-            if (sel && Focused)
+            if (sel && Focused && ShowFocusCues) // рамка фокусу — лише для клавіатури, не після кліку
             {
                 using var pen = new Pen(Theme.Fore) { DashStyle = DashStyle.Dot };
                 g.DrawRectangle(pen, r.X + 1, r.Y + 1, r.Width - 3, r.Height - 3);
