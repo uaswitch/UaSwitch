@@ -265,7 +265,8 @@ internal sealed class Converter
             // Людина щойно сама перемкнула мову — перше слово не перекладаємо (але регістр, апостроф, кому — так)
             bool manual = w.ManualLayout && _settings.RespectManual;
             // Слово зі списку примусового перекладу (налаштування → Слова-винятки) — завжди конвертуємо, навіть без ручного перемикання і попри звичайну евристику.
-            bool forced = !excepted && _force.Contains(altFixed);
+            // У списку може бути і «gta» (що отримати), і «пеф» (як воно набирається) — обидва варіанти працюють
+            bool forced = !excepted && (_force.Contains(altFixed) || TypedForced(curFixed, altFixed, curIsUa));
             bool layout = !excepted && (forced || !manual && _detector.ShouldConvert(curFixed, altFixed, curIsUa, ctxUa, ctxEn));
             if (!layout && fix == CaseFix.TwoCaps && !_detector.IsKnownWord(curFixed, curIsUa)) fix = CaseFix.None;
             if (fix == CaseFix.None && WantsSentenceCap(w, layout ? altText : curText)) fix = CaseFix.Sentence;
@@ -286,7 +287,7 @@ internal sealed class Converter
             // Скасування лише великої літери не повинно додавати слово у винятки
             w.AutoOriginal = layout || fix != CaseFix.Sentence ? curText.ToLowerInvariant() : null;
             ApplyCaseFix(w.Keys, fix);
-            Toggle(w, fg, withPrev, layout);
+            Toggle(w, fg, withPrev, layout, spell: layout);
             if (fix == CaseFix.Caps) TurnCapsOff();
             w.AutoConverted = true;
             w.PrevConverted = withPrev;
@@ -326,7 +327,7 @@ internal sealed class Converter
         if (LooksLikeFileOrDomain(curText) || (HasInnerPunct(curText) && !altText.All(IsWordChar)))
             return (curText, "Схоже на ім'я файлу чи домен (крапка між літерами) — мову не чіпаємо.");
 
-        if (_force.Contains(altText.ToLowerInvariant()))
+        if (_force.Contains(altText.ToLowerInvariant()) || TypedForced(curText, altText, curIsUa))
             return (altText, "У списку примусового перекладу (Слова-винятки → Примусовий переклад) — перекладаємо завжди.");
 
         if (curIsUa && (_settings.FixApostrophe || _settings.FixG))
@@ -336,7 +337,7 @@ internal sealed class Converter
         }
 
         if (_detector.ShouldConvert(curText, altText, curIsUa))
-            return (altText, curIsUa ? "Розпізнано як англійське слово — перекладемо на EN." : "Розпізнано як українське слово — перекладемо на UA.");
+            return (curIsUa ? altText : SpellUa(altText) ?? altText, curIsUa ? "Розпізнано як англійське слово — перекладемо на EN." : "Розпізнано як українське слово — перекладемо на UA.");
 
         if (_settings.FixCaps && (IsCapsPattern(curText) || IsCapsPattern(altText)))
             return (SwapCase(curText), "Схоже на випадковий Caps Lock (пРИВІТ) — виправимо регістр.");
@@ -703,6 +704,23 @@ internal sealed class Converter
         return ch is "'" or "’" or "ʼ" ? ch[0] : '\'';
     }
 
+    /// <summary>
+    /// У списку примусових записано саме набране кирилицею «пеф» (а не «gta»). Рахуємо лише кирилицю, яка не є
+    /// українським словом, і лише коли переклад — латинські літери: так «gta», набране правильно, не стане «пеф».
+    /// </summary>
+    private bool TypedForced(string cur, string alt, bool curIsUa) =>
+        curIsUa && _force.Contains(cur) && !_detector.IsKnownWord(cur, true)
+        && alt.TrimEnd(".,!?;:\")»".ToCharArray()).All(c => c < 128 && char.IsLetter(c));
+
+    /// <summary>Апостроф і ґ за словником (з урахуванням налаштувань) для слова з можливими розділовими знаками в кінці.</summary>
+    private string? SpellUa(string text)
+    {
+        if (!_settings.FixApostrophe && !_settings.FixG) return null;
+        string core = text.TrimEnd(".,!?;:\")»".ToCharArray());
+        var f = _detector.FixSpelling(core, ApostropheChar(), _settings.FixApostrophe, _settings.FixG);
+        return f == null || f.Length < core.Length ? null : f + text.Substring(core.Length);
+    }
+
     /// <summary>Запасний шлях (якщо хук не затримав пробіл): «мясо » → «м'ясо ».</summary>
     private bool TryApostrophe(WordBuffer w, string text)
     {
@@ -845,11 +863,13 @@ internal sealed class Converter
     }
 
     /// <summary>Перемикає слово (і за потреби попереднє однобуквене) в іншу розкладку на екрані.</summary>
-    private string Toggle(WordBuffer w, IntPtr fg, bool withPrev, bool switchLayout, IntPtr? to = null)
+    private string Toggle(WordBuffer w, IntPtr fg, bool withPrev, bool switchLayout, IntPtr? to = null, bool spell = false)
     {
         var shownNow = w.Keys[w.Keys.Count - 1].Shown;
         var target = to ?? (switchLayout ? _layouts.Other(shownNow) : shownNow);
-        int erase = w.Trailing.Count;
+        // Якщо раніше разом із перекладом вставили апостроф — на екрані на стільки символів більше
+        int erase = w.Trailing.Count + w.SpellExtra;
+        if (w.SpellExtra > 0) { w.SpellExtra = 0; w.ScreenText = null; }
         var text = new System.Text.StringBuilder();
 
         var all = new List<KeyStroke>();
@@ -864,6 +884,14 @@ internal sealed class Converter
             if (withPrev && i == 0) { text.Append(' '); erase++; }
         }
         string wordText = text.ToString();
+        // Переклад на українську: одразу з апострофом і ґ за словником (vzx → м'яч, а не «мяч»)
+        if (spell && !withPrev && target == _layouts.Ua && SpellUa(wordText) is { } spelled)
+        {
+            w.SpellExtra = spelled.Length - wordText.Length;
+            w.ScreenText = spelled;
+            wordText = spelled;
+            text.Clear().Append(spelled);
+        }
         text.Append(w.Trailing.ToArray());
 
         var inputs = new List<Native.INPUT>();

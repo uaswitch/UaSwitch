@@ -46,10 +46,12 @@ internal sealed class WordBuffer
     public bool ManualLayout;
     /// <summary>Останнє автовиправлення — лише велика літера на початку речення (поверх уже виправленої мови).</summary>
     public bool CaseOnlyUndo;
+    /// <summary>Скільки символів на екрані більше, ніж набрано клавішами (апостроф, вставлений разом із перекладом: vzx → м'яч).</summary>
+    public int SpellExtra;
 
     public void Clear()
     {
-        Keys.Clear(); Trailing.Clear(); Prev = null; Recent.Clear(); UndoErase = 0; UndoText = null; UndoCommaAt = -1; ScreenText = null; NoAuto = CommaInserted = ManualLayout = CaseOnlyUndo = false;
+        Keys.Clear(); Trailing.Clear(); Prev = null; Recent.Clear(); UndoErase = 0; UndoText = null; UndoCommaAt = -1; ScreenText = null; SpellExtra = 0; NoAuto = CommaInserted = ManualLayout = CaseOnlyUndo = false;
         AutoConverted = PrevConverted = AutoLayout = false; AutoCase = CaseFix.None; ArmedVersion = -1;
         Version++;
     }

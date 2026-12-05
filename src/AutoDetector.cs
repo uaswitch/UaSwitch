@@ -176,6 +176,9 @@ internal sealed class AutoDetector
         bool favorsCur = nCur >= CtxMin && nCur > nAlt;
 
         bool altKnown = alt.Known(a, out int ar);
+        // «vzx» → «мяч»: у словнику лише «м'яч», а апостроф на EN-розкладці набрати нічим — пробуємо з апострофом/ґ
+        if (!altKnown && !curIsUa && FixSpelling(a, '\'', true, true) is { } spelled)
+            altKnown = alt.Known(spelled, out ar);
         bool curKnown = cur.Rank.TryGetValue(c, out int cr);
 
         // Короткі слова (1–3 літери) — за списками поширених: «yt» → «не», «ye» → «ну», але «ok» лишається

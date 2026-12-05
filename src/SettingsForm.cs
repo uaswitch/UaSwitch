@@ -120,7 +120,7 @@ internal sealed class SettingsForm : Form
         foreach (var w in _ex.GetAll()) _words.Items.Add(w);
         ListEditor(words, _words, _wordInput, () => _wordInput.Text, Save, 120);
 
-        AddLabel(words, "\nЦі слова перекладаються примусово, навіть якщо звичайна перевірка\nїх не розпізнає (короткі слова типу «gta»):");
+        AddLabel(words, "\nЦі слова перекладаються примусово, навіть якщо звичайна перевірка\nїх не розпізнає. Пишіть як хочете: «gta» чи «пеф» — спрацює однаково:");
         foreach (var w in _force.GetAll()) _forceWords.Items.Add(w);
         ListEditor(words, _forceWords, _forceInput, () => _forceInput.Text, Save, 120);
 
