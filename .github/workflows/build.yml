@@ -67,3 +67,43 @@ jobs:
       #   with:
       #     name: UaSwitch-win-signed
       #     path: out/signed/
+
+  # Пакет для Microsoft Store (MSIX). Збирається на Windows: makeappx є лише у Windows SDK.
+  # Store підписує пакет сам — свій сертифікат не потрібен.
+  msix:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: UaSwitch-win
+          path: out/package
+
+      - name: Маніфест і вміст пакета
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path src/AssemblyInfo.cs -Pattern 'AssemblyVersion\("([0-9.]+)"\)').Matches[0].Groups[1].Value
+          $id = Get-Content store/identity.json -Raw | ConvertFrom-Json
+          $m = Get-Content store/AppxManifest.template.xml -Raw -Encoding utf8
+          $m = $m.Replace('{VERSION}', $ver).Replace('{IDENTITY_NAME}', $id.IdentityName).Replace('{PUBLISHER}', $id.Publisher).Replace('{PUBLISHER_DISPLAY}', $id.PublisherDisplayName)
+          New-Item -ItemType Directory -Force out/msix | Out-Null
+          [IO.File]::WriteAllText("$PWD/out/msix/AppxManifest.xml", $m, [Text.UTF8Encoding]::new($false))
+          Copy-Item out/package/UaSwitch.exe out/msix/
+          Copy-Item -Recurse store/Assets out/msix/Assets
+          "VERSION=$ver" >> $env:GITHUB_ENV
+
+      - name: makeappx pack
+        shell: pwsh
+        run: |
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $makeappx) { throw "makeappx.exe не знайдено" }
+          & $makeappx.FullName pack /d out/msix /p "out/UaSwitch-$env:VERSION.msix" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx: $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UaSwitch-msix
+          path: out/*.msix
+          if-no-files-found: error

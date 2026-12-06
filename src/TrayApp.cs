@@ -117,7 +117,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Налаштування…", null, (_, _) => ShowSettings());
         menu.Items.Add("Довідка", null, (_, _) => ShowHelp());
-        menu.Items.Add("Перевірити оновлення", null, (_, _) => CheckForUpdates(manual: true));
+        if (!Store.IsPackaged) menu.Items.Add("Перевірити оновлення", null, (_, _) => CheckForUpdates(manual: true)); // у Store оновлює Store
         menu.Items.Add("Повідомити про проблему…", null, (_, _) => ReportProblem());
         menu.Items.Add("Вихід", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => RefreshMenu();
@@ -151,7 +151,7 @@ internal sealed class TrayApp : ApplicationContext
         _updateTimer.Tick += (_, _) =>
         {
             _updateTimer.Interval = 3_600_000;
-            if (_settings.CheckUpdates && _settings.LastUpdateCheck != DateTime.Today.ToString("yyyy-MM-dd"))
+            if (!Store.IsPackaged && _settings.CheckUpdates && _settings.LastUpdateCheck != DateTime.Today.ToString("yyyy-MM-dd"))
                 CheckForUpdates(manual: false);
         };
         _updateTimer.Start();

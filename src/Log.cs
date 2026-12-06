@@ -3,7 +3,11 @@ namespace UaSwitch;
 /// <summary>Журнал запуску та помилок: %APPDATA%\UaSwitch\uaswitch.log</summary>
 internal static class Log
 {
-    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UaSwitch");
+    /// <summary>
+    /// Папка даних: %APPDATA%\UaSwitch. У версії з Microsoft Store — LocalState пакета: туди Windows і так
+    /// переадресовує записи пакета, а Провідник бачить її напряму (інакше «Відкрити журнал» показав би порожню теку).
+    /// </summary>
+    public static string Dir => Store.DataDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UaSwitch");
     public static string FilePath => Path.Combine(Dir, "uaswitch.log");
     private static readonly object Sync = new();
 
