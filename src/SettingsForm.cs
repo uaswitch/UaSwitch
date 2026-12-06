@@ -75,6 +75,14 @@ internal sealed class SettingsForm : Form
         _flash = Check(general, "Підсвічувати іконку при виправленні", _s.Flash);
         _updates = Check(general, "Повідомляти про нові версії  (раз на добу перевіряє GitHub)", _s.CheckUpdates);
         _autostart = Check(general, "Запускати разом з Windows", SafeAutostart());
+        if (Store.IsPackaged)
+        {
+            // Версія з Microsoft Store: оновлює Store, автозапуск — у Диспетчері завдань
+            _updates.Visible = _autostart.Visible = false;
+            var startup = new LinkLabel { Text = "Автозапуск: Диспетчер завдань → «Автозавантаження»", AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
+            startup.LinkClicked += (_, _) => { try { Process.Start(new ProcessStartInfo("taskmgr.exe", "/0 /startup") { UseShellExecute = true }); } catch { } };
+            Flow(general).Controls.Add(startup);
+        }
         AddLink(general, "Відкрити журнал роботи", () => OpenNotepad(Log.FilePath));
         AddLabel(general, "\nПорада: Backspace одразу після автовиправлення скасовує його\nі додає слово у винятки.");
 
@@ -213,11 +221,11 @@ internal sealed class SettingsForm : Form
         const string update = "Перевірити оновлення", site = "uaswitch.github.io";
         var about = new LinkLabel
         {
-            Text = $"Версія {version} · {update}\nRuslan Pichkar · {site}",
+            Text = Store.IsPackaged ? $"Версія {version} · Microsoft Store\nRuslan Pichkar · {site}" : $"Версія {version} · {update}\nRuslan Pichkar · {site}",
             AutoSize = true, Dock = DockStyle.Left, Padding = new Padding(8, 6, 0, 0), LinkColor = SystemColors.GrayText,
         };
         about.Links.Clear();
-        about.Links.Add(about.Text.IndexOf(update), update.Length, "update");
+        if (!Store.IsPackaged) about.Links.Add(about.Text.IndexOf(update), update.Length, "update");
         about.Links.Add(about.Text.IndexOf(site), site.Length, "https://uaswitch.github.io/UaSwitch/");
         about.LinkClicked += (_, e) => { if ((string)e.Link.LinkData == "update") { CheckUpdatesRequested?.Invoke(); return; } try { Process.Start(new ProcessStartInfo((string)e.Link.LinkData) { UseShellExecute = true }); } catch { } };
         var hint = new Label
@@ -253,7 +261,7 @@ internal sealed class SettingsForm : Form
         _autostart.CheckedChanged += (_, _) =>
         {
             if (!_ready) return;
-            try { Settings.Autostart = _autostart.Checked; } catch (Exception e) { Log.Write("Автозапуск: " + e.Message); }
+            if (!Store.IsPackaged) try { Settings.Autostart = _autostart.Checked; } catch (Exception e) { Log.Write("Автозапуск: " + e.Message); }
             if (_autostart.Checked && Settings.RunningFromTemp)
                 MessageBox.Show(this, "Програму запущено прямо з архіву, з тимчасової папки. Після перезавантаження цього файлу вже не буде.\n\n" +
                     "Розпакуйте архів у постійну папку (наприклад, Документи), запустіть UaSwitch звідти — і автозапуск запрацює.",

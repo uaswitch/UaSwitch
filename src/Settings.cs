@@ -102,7 +102,7 @@ internal sealed class Settings
 
     public string[] ExcludedAppList => ExcludedApps.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToArray();
 
-    private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UaSwitch");
+    private static string Dir => Log.Dir;
     public static string FilePath => Path.Combine(Dir, "settings.ini");
 
     public static Settings Load()
@@ -275,9 +275,11 @@ internal sealed class Settings
 
     public static bool Autostart
     {
-        get => RunKeyExists() || File.Exists(ShortcutPath);
+        // У версії зі Store автозапуск — це StartupTask пакета (керується в Диспетчері завдань), реєстр не працює
+        get => !Store.IsPackaged && (RunKeyExists() || File.Exists(ShortcutPath));
         set
         {
+            if (Store.IsPackaged) return;
             if (value) SetRunKey(Application.ExecutablePath);
             else RemoveRunKey();
             try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
@@ -287,6 +289,7 @@ internal sealed class Settings
     /// <summary>Переносить автозапуск зі старого ярлика в реєстр (один раз, тихо).</summary>
     public static void MigrateAutostart()
     {
+        if (Store.IsPackaged) return;
         try { if (File.Exists(ShortcutPath)) { Autostart = true; Log.Write("Автозапуск перенесено з ярлика в реєстр"); } }
         catch (Exception e) { Log.Write("Перенесення автозапуску: " + e.Message); }
     }
@@ -301,6 +304,7 @@ internal sealed class Settings
     /// </summary>
     public static void RefreshAutostart()
     {
+        if (Store.IsPackaged) return;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey);
