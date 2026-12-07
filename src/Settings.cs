@@ -80,16 +80,24 @@ internal sealed class Settings
     public bool Flash { get; set; } = true;
     /// <summary>Програми (імена процесів без .exe), де автовиправлення вимкнено.</summary>
     public string ExcludedApps { get; set; } = "mstsc,vmconnect,KeePass,KeePassXC,1Password,Bitwarden,cmd,powershell,pwsh,WindowsTerminal";
-    /// <summary>Клавіші, які можна віддати під «виправити слово»: не друкують текст. F1–F24, Pause, Scroll Lock, Insert, Menu.</summary>
+    /// <summary>
+    /// Клавіші, які можна віддати під «виправити слово»: не друкують текст. F1–F24, Pause, Scroll Lock, Insert, Menu,
+    /// а також PageUp/PageDown/Home/End (на ноутбуках без Pause) — тоді вони перестають гортати текст.
+    /// </summary>
     public static bool IsValidPauseKey(int vk) =>
-        vk is >= 0x70 and <= 0x87 or 0x13 or 0x91 or 0x2D or 0x5D;
+        vk is >= 0x70 and <= 0x87 or 0x13 or 0x91 or 0x2D or 0x5D or >= 0x21 and <= 0x24;
 
     /// <summary>Літера A–Z або цифра 0–9 (для Ctrl+Alt+…).</summary>
     public static bool IsValidLetterKey(int vk) => vk is >= 'A' and <= 'Z' or >= '0' and <= '9';
 
     /// <summary>Людська назва клавіші: «Pause», «F9», «T».</summary>
     public static string KeyName(int vk) => vk is >= 'A' and <= 'Z' or >= '0' and <= '9' ? ((char)vk).ToString()
-        : vk == 0x13 ? "Pause" : vk == 0x91 ? "Scroll Lock" : vk == 0x5D ? "Menu" : ((Keys)vk).ToString();
+        : vk switch
+        {
+            0x13 => "Pause", 0x91 => "Scroll Lock", 0x5D => "Menu", 0x2D => "Insert",
+            0x21 => "PageUp", 0x22 => "PageDown", 0x23 => "End", 0x24 => "Home", // Keys.Prior == Keys.PageUp: ToString дав би «Prior»
+            _ => ((Keys)vk).ToString(),
+        };
 
     public bool IsExcluded(string app) => ExcludedAppList.Contains(app, StringComparer.OrdinalIgnoreCase);
 

@@ -82,7 +82,7 @@ internal sealed class SettingsForm : Form
         var keys = Page("Гарячі клавіші");
         _pause = Check(keys, "", _s.PauseHotkeys);
         KeyRow(keys, _pause, () => _s.PauseKey, v => _s.PauseKey = v, Settings.IsValidPauseKey, "Клавіша",
-               "Підійдуть F1–F24, Pause, Scroll Lock, Insert, Menu — вони не друкують текст.",
+               "Підійдуть F1–F24, Pause, Scroll Lock, Insert, Menu — вони не друкують текст.\nНа ноутбуці без Pause — PageUp, PageDown, Home чи End (тоді вона перестане гортати текст).",
                n => $"{n} — виправити слово (або виділений текст)");
         _dShift = Check(keys, "Двічі Shift — виправити слово (або виділений текст)", _s.DoubleShift);
         _dCtrl = Check(keys, "Двічі Ctrl — те саме", _s.DoubleCtrl);
@@ -104,7 +104,11 @@ internal sealed class SettingsForm : Form
                        "Регістр — останнього слова або виділеного тексту.\n" +
                        "Усі три працюють і з меню іконки.\n\n" +
                        "Повторне натискання повертає слово як було.\n" +
-                       "Подвійне натискання — два короткі натискання поспіль,\nбез інших клавіш між ними.");
+                       "Подвійне натискання — два короткі натискання поспіль,\nбез інших клавіш між ними.\n" +
+                       "Клавіша і два подвійні натискання — це три способи тієї самої дії:\nзалиште зручний, решту можна вимкнути.");
+        var resetKeys = new Button { Text = "Повернути гарячі клавіші як були", AutoSize = true, MinimumSize = new Size(0, 32), Margin = new Padding(3, 10, 3, 3) };
+        resetKeys.Click += (_, _) => ResetHotkeys();
+        Flow(keys).Controls.Add(resetKeys);
 
         // ---- Програми ----
         var apps = Page("Програми");
@@ -335,10 +339,25 @@ internal sealed class SettingsForm : Form
         void Refresh() { string n = Settings.KeyName(get()); check.Text = text(n); btn.Text = n + "   ·   змінити…"; }
         Refresh();
         btn.Click += (_, _) => BeginCapture(btn, v => { set(v); Refresh(); Save(); }, valid, hint, Refresh);
+        _keyRefresh.Add(Refresh);
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(24, 0, 0, 4) };
         row.Controls.Add(new Label { Text = caption + ":", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
         row.Controls.Add(btn);
         Flow(p).Controls.Add(row);
+    }
+
+    private readonly List<Action> _keyRefresh = new();
+
+    /// <summary>Усі гарячі клавіші — як після встановлення (Pause, двічі Shift/Ctrl, Ctrl+Alt+T/S/R; Caps Lock не перемикає мову).</summary>
+    private void ResetHotkeys()
+    {
+        EndCapture();
+        var d = new Settings();
+        _s.PauseKey = d.PauseKey; _s.TranslitKey = d.TranslitKey; _s.AmountKey = d.AmountKey; _s.CaseKey = d.CaseKey;
+        _pause.Checked = d.PauseHotkeys; _dShift.Checked = d.DoubleShift; _dCtrl.Checked = d.DoubleCtrl;
+        _capsSwitch.Checked = d.CapsSwitch; _translit.Checked = d.HotkeyTranslit; _amount.Checked = d.HotkeyAmount; _case.Checked = d.HotkeyCase;
+        foreach (var r in _keyRefresh) r();
+        Save();
     }
 
     private void BeginCapture(Button btn, Action<int> set, Func<int, bool> valid, string hint, Action refresh)
@@ -366,7 +385,7 @@ internal sealed class SettingsForm : Form
         int vk = (int)key;
         if (!_capValid!(vk))
         {
-            MessageBox.Show(this, "Ця клавіша не підходить.\n" + _capHint, "UaSwitch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Dialogs.Info("Ця клавіша не підходить.\n" + _capHint, "UaSwitch");
             return true;
         }
         var set = _capSet!;
