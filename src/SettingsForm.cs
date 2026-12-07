@@ -385,7 +385,8 @@ internal sealed class SettingsForm : Form
         int vk = (int)key;
         if (!_capValid!(vk))
         {
-            Dialogs.Info("Ця клавіша не підходить.\n" + _capHint, "UaSwitch");
+            Log.Write($"Гаряча клавіша: відхилено {Settings.KeyName(vk)} (0x{vk:X2})");
+            Dialogs.Info($"Клавіша «{Settings.KeyName(vk)}» (код 0x{vk:X2}) не підходить.\n" + _capHint, "UaSwitch");
             return true;
         }
         var set = _capSet!;
