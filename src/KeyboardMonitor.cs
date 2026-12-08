@@ -370,7 +370,8 @@ internal sealed class KeyboardMonitor : IDisposable
             if (!Enabled || HotkeyCapture) return Native.CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
             // Клавіша й Shift+клавіша — та сама дія (Shift+Insert теж не доходить до програми)
-            if (k.vkCode == PauseKey && PauseHotkeys && !_ctrl && !_alt && !_win)
+            // PageUp/PageDown/Home/End із Shift лишаємо програмі — це виділення тексту
+            if (k.vkCode == PauseKey && PauseHotkeys && !_ctrl && !_alt && !_win && !(_shift && k.vkCode is >= 0x21 and <= 0x24))
             {
                 Post(ConvertRequested);
                 return (IntPtr)1; // поглинаємо клавішу
