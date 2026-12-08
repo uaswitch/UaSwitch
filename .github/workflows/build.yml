@@ -1,5 +1,5 @@
 # Збирає UaSwitch.exe і архів релізу на GitHub — так само, як локально (src/build.sh, src/package.sh).
-# Артефакт «UaSwitch-win» — вміст архіву релізу (exe + README + ліцензії); саме його підписуватиме SignPath.
+# Артефакт «UaSwitch-win» — вміст архіву релізу (exe + README + ліцензії).
 name: Build
 
 on:
@@ -45,25 +45,3 @@ jobs:
           name: UaSwitch-win
           path: out/package/
           if-no-files-found: error
-
-      # Після схвалення SignPath Foundation розкоментувати (ідентифікатори — з кабінету SignPath,
-      # токен — у Settings → Secrets → SIGNPATH_API_TOKEN). Кожен підпис вручну затверджує мейнтейнер.
-      # - name: Підпис (SignPath)
-      #   if: startsWith(github.ref, 'refs/tags/v')
-      #   uses: signpath/github-action-submit-signing-request@v1
-      #   with:
-      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-      #     organization-id: '<ORGANIZATION_ID>'
-      #     project-slug: 'UaSwitch'
-      #     signing-policy-slug: 'release-signing'
-      #     artifact-configuration-slug: 'initial'
-      #     github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-      #     wait-for-completion: true
-      #     output-artifact-directory: out/signed
-      #
-      # - name: Підписаний архів
-      #   if: startsWith(github.ref, 'refs/tags/v')
-      #   uses: actions/upload-artifact@v4
-      #   with:
-      #     name: UaSwitch-win-signed
-      #     path: out/signed/

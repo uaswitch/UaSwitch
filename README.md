@@ -2,9 +2,7 @@
 
 <p align="center"><img src="docs/social-preview.png" alt="UaSwitch — перемикач розкладок УКР/АНГЛ для Windows" width="720"></p>
 
-**[⬇ Завантажити останню версію](../../releases/latest)** · **[сторінка програми](https://uaswitch.github.io/UaSwitch/)** · [Code signing policy](CODE_SIGNING.md)
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (application submitted).
+**[⬇ Завантажити останню версію](../../releases/latest)** · **[сторінка програми](https://uaswitch.github.io/UaSwitch/)**
 
 **Мінімалістичний, але повноцінний:** один файл менше 1 МБ, без встановлення й без інтернету — і при цьому автовиправлення розкладки, апострофи, коми, регістр і пробіли. Безкоштовно, відкритий код, без реклами.
 
@@ -181,8 +179,6 @@ Klavko — сильний український проєкт для macOS з б
 ## Ліцензії
 
 Код програми — ліцензія MIT (файл `LICENSE`).
-
-Політика підпису коду й конфіденційності: [CODE_SIGNING.md](CODE_SIGNING.md) (Code signing policy).
 
 Частотні словники (`src/uk.txt.gz`, `src/en.txt.gz`) отримано з проєкту [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer та ін.) і поширюються за ліцензією [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Скрипт підготовки й калібрування: `src/model/build_model.py`.
 

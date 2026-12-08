@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 VER=$(grep -oP 'AssemblyInformationalVersion\("\K[^"]+' AssemblyInfo.cs || grep -oP 'AssemblyVersion\("\K[0-9]+\.[0-9]+\.[0-9]+' AssemblyInfo.cs)
-# Вміст архіву лишаємо й у ../out/package — GitHub Actions викладає його як артефакт (для підпису SignPath)
+# Вміст архіву лишаємо й у ../out/package — GitHub Actions викладає його як артефакт
 TMP=../out/package
 rm -rf "$TMP" && mkdir -p "$TMP"
 cp ../out/UaSwitch.exe "$TMP/"
