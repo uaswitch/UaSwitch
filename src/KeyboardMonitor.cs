@@ -188,7 +188,8 @@ internal sealed class KeyboardMonitor : IDisposable
             {
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_HOOKS)
                 {
-                    if (msg.wParam != IntPtr.Zero) InstallHooks(); else RemoveHooks();
+                    if (msg.wParam == (IntPtr)2) { RemoveHooks(); if (_hooksWanted) InstallHooks(); } // перевстановити
+                    else if (msg.wParam != IntPtr.Zero) InstallHooks(); else RemoveHooks();
                     continue;
                 }
                 Native.TranslateMessage(ref msg);
@@ -213,6 +214,15 @@ internal sealed class KeyboardMonitor : IDisposable
         if (_hooksWanted == on || _threadId == 0) return;
         _hooksWanted = on;
         Native.PostThreadMessage(_threadId, WM_HOOKS, (IntPtr)(on ? 1 : 0), IntPtr.Zero);
+    }
+
+    /// <summary>
+    /// Зняти й поставити хуки заново. Після сну чи перемикання користувача Windows іноді мовчки знімає
+    /// низькорівневі хуки (процес не встиг відповісти) — і Caps Lock знову просто вмикає великі літери.
+    /// </summary>
+    public void ReinstallHooks()
+    {
+        if (_threadId != 0) Native.PostThreadMessage(_threadId, WM_HOOKS, (IntPtr)2, IntPtr.Zero);
     }
 
     private void InstallHooks()

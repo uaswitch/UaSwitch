@@ -229,7 +229,9 @@ internal sealed class Converter
             // Слово-виняток: розкладку й регістр не чіпаємо, але велику літеру на початку речення, апостроф і кому — так
             bool excepted = _exceptions.Blocks(curText);
             if (_settings.SkipPasswords && PasswordGuard.LooksLikeSecret(curText)) return ""; // «Qwe12rty», «p@ss»
-            if (TrySpaceAfterPunct(w, curText, curIsUa)) { corrected = true; goto done; }
+            // «D;t» — це «Вже» в іншій розкладці (ж на клавіші «;»), а не два слова через крапку з комою
+            bool wholeAltWord = !excepted && altText.All(IsWordChar) && _detector.ShouldConvert(curText, altText, curIsUa);
+            if (!wholeAltWord && TrySpaceAfterPunct(w, curText, curIsUa)) { corrected = true; goto done; }
             if (HasInnerPunct(curText) && !altText.All(IsWordChar) || LooksLikeFileOrDomain(curText))
             {
                 corrected = TryComma(w); // «Привіт,як» чи «file.txt» — розкладку не чіпаємо
