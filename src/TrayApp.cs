@@ -143,6 +143,17 @@ internal sealed class TrayApp : ApplicationContext
         _monitor.Start();
 
         _timer = new System.Windows.Forms.Timer { Interval = 150 };
+        // Після сну, блокування чи перемикання користувача перевстановлюємо хуки (issue #29)
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume) RehookLater("вихід зі сну");
+        };
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.ConsoleConnect
+                or Microsoft.Win32.SessionSwitchReason.RemoteConnect or Microsoft.Win32.SessionSwitchReason.SessionLogon)
+                RehookLater("повернення в сеанс");
+        };
         _timer.Tick += (_, _) => { TrackForegroundApp(); ApplyAppLanguage(); _monitor.RefreshExcluded(); UpdateHooks(); UpdateIcon(); };
         _timer.Start();
 
@@ -266,6 +277,22 @@ internal sealed class TrayApp : ApplicationContext
     /// У грі на весь екран (якщо ввімкнено паузу) і в програмах-виключеннях перехоплення клавіатури й миші знімаємо
     /// повністю — інакше кожне натискання й рух миші в грі чекали б на UaSwitch (фризи під навантаженням).
     /// </summary>
+    /// <summary>Перевстановити хуки через 2 і ще раз через 10 с — поки система прокидається, перша спроба може не втримати.</summary>
+    private void RehookLater(string why)
+    {
+        foreach (int ms in new[] { 2000, 10000 })
+        {
+            var t = new System.Windows.Forms.Timer { Interval = ms };
+            t.Tick += (_, _) =>
+            {
+                t.Stop(); t.Dispose();
+                _monitor.ReinstallHooks();
+                Log.Write($"Хуки перевстановлено: {why}");
+            };
+            t.Start();
+        }
+    }
+
     private int _suspendTicks;
 
     private void UpdateHooks()
