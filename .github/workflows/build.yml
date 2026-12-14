@@ -45,3 +45,94 @@ jobs:
           name: UaSwitch-win
           path: out/package/
           if-no-files-found: error
+
+      - name: Payload для збірки Setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: UaSwitch-installer-payload
+          path: |
+            out/UaSwitch.exe
+            out/package/README.txt
+            out/package/LICENSE.txt
+            out/package/THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
+  setup:
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Завантажити payload
+        uses: actions/download-artifact@v4
+        with:
+          name: UaSwitch-installer-payload
+          path: out
+
+      - name: NSIS 3.13
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $curlArgs = @(
+            '-L', '--fail-with-body', '--show-error', '--user-agent', 'curl/8.4.0',
+            '--connect-timeout', '20', '--max-time', '180',
+            '--retry', '3', '--retry-delay', '5', '--retry-max-time', '180', '--retry-all-errors',
+            'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip',
+            '-o', $archive
+          )
+          & curl.exe @curlArgs
+          if ($LASTEXITCODE -ne 0) { throw "NSIS download failed (curl exit $LASTEXITCODE)" }
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "NSIS archive SHA-256 mismatch: $actual" }
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
+          Expand-Archive -LiteralPath $archive -DestinationPath $nsisDir
+          $nsisDir = Join-Path $nsisDir 'nsis-3.13'
+          $makensis = Join-Path $nsisDir 'Bin\makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe missing from pinned NSIS archive' }
+          "NSIS_DIR=$nsisDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Python для PE перевірки
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.8'
+
+      - name: Зібрати Setup двічі та перевірити відтворюваність
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:NSISDIR = $env:NSIS_DIR
+          $compiler = Join-Path $env:NSIS_DIR 'Bin\makensis.exe'
+          foreach ($candidate in @('..\out\UaSwitch-Setup-A.exe', '..\out\UaSwitch-Setup-B.exe')) {
+            & $compiler /V2 /WX '/DSRC_DIR=..\out' "/DSETUP_OUTFILE=$candidate" installer\UaSwitch.nsi
+            if ($LASTEXITCODE -ne 0) { throw "NSIS compilation failed for $candidate (exit $LASTEXITCODE)" }
+          }
+          $a = (Get-FileHash -Algorithm SHA256 out\UaSwitch-Setup-A.exe).Hash
+          $b = (Get-FileHash -Algorithm SHA256 out\UaSwitch-Setup-B.exe).Hash
+          if ($a -ne $b) { throw "Setup builds are not reproducible: $a != $b" }
+          $assembly = Get-Content src\AssemblyInfo.cs -Raw
+          $version = [regex]::Match($assembly, 'AssemblyInformationalVersion\("([0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
+          $installer = Get-Content installer\UaSwitch.nsi -Raw
+          if (-not $version -or $installer -notmatch ('!define APP_VERSION "' + [regex]::Escape($version) + '"')) {
+            throw 'Installer version does not match AssemblyInformationalVersion'
+          }
+          Move-Item -LiteralPath out\UaSwitch-Setup-A.exe -Destination "out\UaSwitch-Setup-$version.exe"
+          Remove-Item -LiteralPath out\UaSwitch-Setup-B.exe
+          "Setup SHA-256: $a"
+
+      - name: Перевірити PE та manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem out\UaSwitch-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw 'Setup artifact not found' }
+          python -m pip install --disable-pip-version-check pefile==2024.8.26
+          python .github/scripts/verify_setup_pe.py $setup.FullName
+
+      - name: Опублікувати окремий Setup артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: UaSwitch-Setup
+          path: out/UaSwitch-Setup-*.exe
+          if-no-files-found: error
