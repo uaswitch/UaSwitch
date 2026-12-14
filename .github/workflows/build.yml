@@ -113,9 +113,11 @@ jobs:
           if ($a -ne $b) { throw "Setup builds are not reproducible: $a != $b" }
           $assembly = Get-Content src\AssemblyInfo.cs -Raw
           $version = [regex]::Match($assembly, 'AssemblyInformationalVersion\("([0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
-          $installer = Get-Content installer\UaSwitch.nsi -Raw
-          if (-not $version -or $installer -notmatch ('!define APP_VERSION "' + [regex]::Escape($version) + '"')) {
-            throw 'Installer version does not match AssemblyInformationalVersion'
+          $fileVersion = [regex]::Match($assembly, 'AssemblyFileVersion\("([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
+          if (-not $version -or -not $fileVersion) { throw 'Assembly version attributes are missing or malformed' }
+          $setupInfo = (Get-Item -LiteralPath out\UaSwitch-Setup-A.exe).VersionInfo
+          if ($setupInfo.ProductVersion -ne $version -or $setupInfo.FileVersion -ne $fileVersion) {
+            throw "Setup version mismatch: Product=$($setupInfo.ProductVersion), File=$($setupInfo.FileVersion); expected $version / $fileVersion"
           }
           Move-Item -LiteralPath out\UaSwitch-Setup-A.exe -Destination "out\UaSwitch-Setup-$version.exe"
           Remove-Item -LiteralPath out\UaSwitch-Setup-B.exe

@@ -7,8 +7,10 @@ SetCompressor /SOLID lzma
 
 ; ==== LIBRARY BEGIN (also extracted verbatim by the isolated QA harness) ====
 !define APP_NAME "UaSwitch"
-!define APP_VERSION "0.13.4"
-!define APP_FILE_VERSION "${APP_VERSION}.0"
+; The version comes only from src/AssemblyInfo.cs (there is no second copy to keep in sync).
+; A missing attribute makes !searchparse fail the build.
+!searchparse /file "..\src\AssemblyInfo.cs" '[assembly: AssemblyInformationalVersion("' APP_VERSION '")]'
+!searchparse /file "..\src\AssemblyInfo.cs" '[assembly: AssemblyFileVersion("' APP_FILE_VERSION '")]'
 !define APP_PUBLISHER "Ruslan Pichkar"
 !define APP_EXE "UaSwitch.exe"
 !define START_MENU_GROUP "UaSwitch"
@@ -29,6 +31,10 @@ SetCompressor /SOLID lzma
   !define SRC_DIR "..\out"
 !endif
 
+; Shown when the installed UaSwitch.exe cannot be opened exclusively: normally it is
+; running, otherwise something (for example an antivirus) holds it briefly.
+!define MSG_IMAGE_BUSY "Не вдалося безпечно відкрити встановлений UaSwitch.exe: імовірно, UaSwitch запущено. Закрийте його й повторіть. Portable-копії в інших теках не блокують операцію. Якщо програму закрито, файл може бути ненадовго зайнятий (наприклад, антивірусом): повторіть спробу за мить."
+
 ; File identity classification.
 !define ID_DIFFERENT 0
 !define ID_SAME 1
@@ -44,32 +50,8 @@ Var gMutexName
 Var gWinError
 Var gWaitResult
 Var gFatalMessage
-Var gProcState
-Var gProcTries
-Var gSnapshot
-Var gProcEntry
-Var gProcPid
-Var gProcName
-Var gProcPath
-Var gProcBase
-Var gProcHandle
-Var gIdentityPath
-Var gIdentityIsDir
-Var gIdentityOk
-Var gIdentityResult
-Var gIdentityHandle
-Var gIdentityBuffer
-Var gIdentityFinal
-Var gIdentityVolume
-Var gIdentityIndexHigh
-Var gIdentityIndexLow
-Var gCandidateFinal
-Var gCandidateVolume
-Var gCandidateIndexHigh
-Var gCandidateIndexLow
-Var gTargetFinal
-Var gMissingTail
-Var gMissingTries
+Var gImageState
+Var gTokenHandle
 Var gCmpA
 Var gCmpB
 Var gCmpResult
@@ -77,6 +59,9 @@ Var gCmpHA
 Var gCmpHB
 Var gCmpBufA
 Var gCmpBufB
+Var gCopySrc
+Var gCopyTmp
+Var gCopyDst
 Var gStageDir
 Var gInstallDirCreated
 Var gName
@@ -114,9 +99,9 @@ Var gJournalLoops
 Var gJournalPath
 Var gJournalDataLimit
 Var gRunEmbeddedNul
-Var gEstimatedSize
 !ifdef TEST_HOOKS
   Var gTestFail
+  Var gTestImageLock
 !endif
 
 ; Test-only failure/crash injection. Expands to nothing in the shipped installer.
@@ -129,6 +114,13 @@ ${LABEL}_${POINT}_not_crash:
     StrCpy $gFatalMessage "test failure at ${POINT}"
     Goto ${LABEL}
 ${LABEL}_${POINT}_not_fail:
+    StrCmp $gTestFail "lock:${POINT}" 0 ${LABEL}_${POINT}_not_lock
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${APP_EXE}", i 0x80000000, i 0, p 0, i 3, i 0x80, p 0) p .r0 ?e'
+    Pop $gWinError
+    StrCmp $0 0 ${LABEL}_${POINT}_not_lock
+    StrCmp $0 -1 ${LABEL}_${POINT}_not_lock
+    StrCpy $gTestImageLock $0
+${LABEL}_${POINT}_not_lock:
   !endif
 !macroend
 
@@ -136,7 +128,7 @@ ${LABEL}_${POINT}_not_fail:
 ; Locks: a SID-scoped global mutex serializes installers/uninstallers across
 ; sessions. The application mutex is a separate, non-owner handle.
 ; ---------------------------------------------------------------------------
-!macro DEFINE_LOCK_FUNCTIONS PREFIX TAG
+!macro DEFINE_LOCK_FUNCTIONS PREFIX
 Function ${PREFIX}AcquireLocks
   StrCpy $gLocksOk 0
   StrCpy $gInstallerOwned 0
@@ -146,19 +138,19 @@ Function ${PREFIX}AcquireLocks
   System::Call 'kernel32::GetCurrentProcess() p .r0'
   System::Call 'advapi32::OpenProcessToken(p r0, i 8, *p .r1) i .r2 ?e'
   Pop $gWinError
-  StrCmp $2 0 ${TAG}_lock_failed
-  StrCpy $gProcHandle $1
+  StrCmp $2 0 lock_failed
+  StrCpy $gTokenHandle $1
 
   System::Alloc 1024
   Pop $gSidBuffer
-  StrCmp $gSidBuffer 0 ${TAG}_lock_failed
+  StrCmp $gSidBuffer 0 lock_failed
   System::Call 'advapi32::GetTokenInformation(p r1, i 1, p $gSidBuffer, i 1024, *i 0 .r3) i .r2 ?e'
   Pop $gWinError
-  StrCmp $2 0 ${TAG}_lock_failed
+  StrCmp $2 0 lock_failed
   System::Call '*$gSidBuffer(p .r3, i .r4)'
   System::Call 'advapi32::ConvertSidToStringSidW(p r3, *p .r5) i .r2 ?e'
   Pop $gWinError
-  StrCmp $2 0 ${TAG}_lock_failed
+  StrCmp $2 0 lock_failed
   StrCpy $gSidStringPointer $5
   System::Call 'kernel32::lstrcpyW(t .r6, p $gSidStringPointer) p .r7'
   StrCpy $gMutexName "Global\UaSwitch.Setup.$6"
@@ -166,64 +158,64 @@ Function ${PREFIX}AcquireLocks
   System::Call 'kernel32::LocalFree(p $gSidStringPointer) p .r7'
   StrCpy $gSidStringPointer 0
   System::Call 'kernel32::CloseHandle(p r1) i .r7'
-  StrCpy $gProcHandle 0
+  StrCpy $gTokenHandle 0
   System::Free $gSidBuffer
   StrCpy $gSidBuffer 0
 
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "$gMutexName") p .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_lock_failed
+  StrCmp $0 0 lock_failed
   StrCpy $gInstallerMutex $0
   System::Call 'kernel32::WaitForSingleObject(p r0, i 30000) i .r1 ?e'
   Pop $gWinError
   StrCpy $gWaitResult $1
-  StrCmp $1 0 ${TAG}_installer_owned
-  StrCmp $1 128 ${TAG}_installer_owned
+  StrCmp $1 0 installer_owned
+  StrCmp $1 128 installer_owned
   ; WAIT_TIMEOUT, WAIT_FAILED, and unexpected values all fail closed.
-  Goto ${TAG}_lock_failed
-${TAG}_installer_owned:
+  Goto lock_failed
+installer_owned:
   StrCpy $gInstallerOwned 1
 
   ; ERROR_ALREADY_EXISTS still returns a valid handle; retain it until exit.
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${APP_MUTEX}") p .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_lock_failed
+  StrCmp $0 0 lock_failed
   StrCpy $gAppMutex $0
   StrCpy $gLocksOk 1
   Return
 
-${TAG}_lock_failed:
+lock_failed:
   StrCpy $gLocksOk 0
   Call ${PREFIX}ReleaseLocks
   Return
 FunctionEnd
 
 Function ${PREFIX}ReleaseLocks
-  StrCmp $gSidStringPointer 0 ${TAG}_no_sid_string
+  StrCmp $gSidStringPointer 0 no_sid_string
   System::Call 'kernel32::LocalFree(p $gSidStringPointer) p .r0'
   StrCpy $gSidStringPointer 0
-${TAG}_no_sid_string:
-  StrCmp $gProcHandle 0 ${TAG}_no_token
-  System::Call 'kernel32::CloseHandle(p $gProcHandle) i .r0'
-  StrCpy $gProcHandle 0
-${TAG}_no_token:
-  StrCmp $gSidBuffer 0 ${TAG}_no_sid_buffer
+no_sid_string:
+  StrCmp $gTokenHandle 0 no_token
+  System::Call 'kernel32::CloseHandle(p $gTokenHandle) i .r0'
+  StrCpy $gTokenHandle 0
+no_token:
+  StrCmp $gSidBuffer 0 no_sid_buffer
   System::Free $gSidBuffer
   StrCpy $gSidBuffer 0
-${TAG}_no_sid_buffer:
-  StrCmp $gInstallerOwned 1 0 ${TAG}_release_app
+no_sid_buffer:
+  StrCmp $gInstallerOwned 1 0 release_app
   System::Call 'kernel32::ReleaseMutex(p $gInstallerMutex) i .r0 ?e'
   Pop $gWinError
   StrCpy $gInstallerOwned 0
-${TAG}_release_app:
-  StrCmp $gAppMutex 0 ${TAG}_release_installer
+release_app:
+  StrCmp $gAppMutex 0 release_installer
   System::Call 'kernel32::CloseHandle(p $gAppMutex) i .r0'
   StrCpy $gAppMutex 0
-${TAG}_release_installer:
-  StrCmp $gInstallerMutex 0 ${TAG}_release_done
+release_installer:
+  StrCmp $gInstallerMutex 0 release_done
   System::Call 'kernel32::CloseHandle(p $gInstallerMutex) i .r0'
   StrCpy $gInstallerMutex 0
-${TAG}_release_done:
+release_done:
 FunctionEnd
 !macroend
 
@@ -231,7 +223,7 @@ FunctionEnd
 ; Byte-for-byte comparison of two files. gCmpResult: ID_SAME (identical),
 ; ID_DIFFERENT (readable and different) or ID_UNKNOWN (any I/O failure).
 ; ---------------------------------------------------------------------------
-!macro DEFINE_COMPARE_FUNCTION PREFIX TAG
+!macro DEFINE_COMPARE_FUNCTION PREFIX
 Function ${PREFIX}FilesIdentical
   StrCpy $gCmpResult ${ID_UNKNOWN}
   StrCpy $gCmpHA 0
@@ -241,292 +233,90 @@ Function ${PREFIX}FilesIdentical
 
   System::Call 'kernel32::CreateFileW(w "$gCmpA", i 1, i 1, p 0, i 3, i 0, p 0) p .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_cmp_cleanup
-  StrCmp $0 -1 ${TAG}_cmp_cleanup
+  StrCmp $0 0 cmp_cleanup
+  StrCmp $0 -1 cmp_cleanup
   StrCpy $gCmpHA $0
   System::Call 'kernel32::CreateFileW(w "$gCmpB", i 1, i 1, p 0, i 3, i 0, p 0) p .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_cmp_cleanup
-  StrCmp $0 -1 ${TAG}_cmp_cleanup
+  StrCmp $0 0 cmp_cleanup
+  StrCmp $0 -1 cmp_cleanup
   StrCpy $gCmpHB $0
 
   System::Alloc 65536
   Pop $gCmpBufA
-  StrCmp $gCmpBufA 0 ${TAG}_cmp_cleanup
+  StrCmp $gCmpBufA 0 cmp_cleanup
   System::Alloc 65536
   Pop $gCmpBufB
-  StrCmp $gCmpBufB 0 ${TAG}_cmp_cleanup
+  StrCmp $gCmpBufB 0 cmp_cleanup
 
-${TAG}_cmp_loop:
+cmp_loop:
   System::Call 'kernel32::ReadFile(p $gCmpHA, p $gCmpBufA, i 65536, *i .r1, p 0) i .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_cmp_cleanup
+  StrCmp $0 0 cmp_cleanup
   System::Call 'kernel32::ReadFile(p $gCmpHB, p $gCmpBufB, i 65536, *i .r2, p 0) i .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_cmp_cleanup
-  StrCmp $1 $2 0 ${TAG}_cmp_different
-  StrCmp $1 0 ${TAG}_cmp_same
+  StrCmp $0 0 cmp_cleanup
+  StrCmp $1 $2 0 cmp_different
+  StrCmp $1 0 cmp_same
   System::Call 'ntdll::RtlCompareMemory(p $gCmpBufA, p $gCmpBufB, p r1) p .r3'
-  StrCmp $3 $1 ${TAG}_cmp_loop ${TAG}_cmp_different
+  StrCmp $3 $1 cmp_loop cmp_different
 
-${TAG}_cmp_same:
+cmp_same:
   StrCpy $gCmpResult ${ID_SAME}
-  Goto ${TAG}_cmp_cleanup
-${TAG}_cmp_different:
+  Goto cmp_cleanup
+cmp_different:
   StrCpy $gCmpResult ${ID_DIFFERENT}
 
-${TAG}_cmp_cleanup:
-  StrCmp $gCmpHA 0 ${TAG}_cmp_close_b
+cmp_cleanup:
+  StrCmp $gCmpHA 0 cmp_close_b
   System::Call 'kernel32::CloseHandle(p $gCmpHA) i .r0'
   StrCpy $gCmpHA 0
-${TAG}_cmp_close_b:
-  StrCmp $gCmpHB 0 ${TAG}_cmp_free_a
+cmp_close_b:
+  StrCmp $gCmpHB 0 cmp_free_a
   System::Call 'kernel32::CloseHandle(p $gCmpHB) i .r0'
   StrCpy $gCmpHB 0
-${TAG}_cmp_free_a:
-  StrCmp $gCmpBufA 0 ${TAG}_cmp_free_b
+cmp_free_a:
+  StrCmp $gCmpBufA 0 cmp_free_b
   System::Free $gCmpBufA
   StrCpy $gCmpBufA 0
-${TAG}_cmp_free_b:
-  StrCmp $gCmpBufB 0 ${TAG}_cmp_done
+cmp_free_b:
+  StrCmp $gCmpBufB 0 cmp_done
   System::Free $gCmpBufB
   StrCpy $gCmpBufB 0
-${TAG}_cmp_done:
+cmp_done:
 FunctionEnd
 !macroend
 
-; ---------------------------------------------------------------------------
-; Executable identity. OpenIdentity reports only whether the probe worked
-; (gIdentityOk 1/0). IdentifyCandidate classifies the result as ID_SAME,
-; ID_DIFFERENT or ID_UNKNOWN; every failure path stays ID_UNKNOWN. Only a
-; completed comparison may produce ID_DIFFERENT.
-; ---------------------------------------------------------------------------
-!macro DEFINE_IDENTITY_FUNCTIONS PREFIX TAG
-; Input: gIdentityPath and gIdentityIsDir. Output: final path, volume serial,
-; file index, and gIdentityOk (1 only if every step, including CloseHandle, worked).
-Function ${PREFIX}OpenIdentity
-  StrCpy $gIdentityOk 0
-  StrCpy $gIdentityHandle 0
-  System::Call 'kernel32::CreateFileW(w "$gIdentityPath", i 0, i 7, p 0, i 3, i $gIdentityIsDir, p 0) p .r0 ?e'
+; A writable open without sharing detects a running image on Windows (a read
+; open alone can succeed). Aliases share the same file lock. Any result other
+; than success or FILE_NOT_FOUND is unknown and fails closed.
+!macro DEFINE_IMAGE_CHECK PREFIX
+Function ${PREFIX}CheckInstalledImage
+  StrCpy $gImageState 2
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\${APP_EXE}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 ${TAG}_identity_done
-  StrCmp $0 -1 ${TAG}_identity_done
-  StrCpy $gIdentityHandle $0
-  System::Call 'kernel32::GetFinalPathNameByHandleW(p r0, t .r1, i 1024, i 0) i .r2 ?e'
+  StrCmp $0 0 image_probe_failed
+  StrCmp $0 -1 image_probe_failed
+  System::Call 'kernel32::CloseHandle(p r0) i .r1 ?e'
   Pop $gWinError
-  StrCmp $2 0 ${TAG}_identity_close
-  IntCmp $2 1024 ${TAG}_identity_close ${TAG}_identity_final_ok ${TAG}_identity_close
-${TAG}_identity_final_ok:
-  StrCpy $gIdentityFinal $1
-  System::Alloc 52
-  Pop $gIdentityBuffer
-  StrCmp $gIdentityBuffer 0 ${TAG}_identity_close
-  System::Call 'kernel32::GetFileInformationByHandle(p r0, p $gIdentityBuffer) i .r2 ?e'
-  Pop $gWinError
-  StrCmp $2 0 ${TAG}_identity_free
-  System::Call '*$gIdentityBuffer(&i4 .r3, &i4 .r4, &i4 .r5, &i4 .r6, &i4 .r7, &i4 .r8, &i4 .r9, &i4 .r10, &i4 .r11, &i4 .r12, &i4 .r13, &i4 .r14, &i4 .r15)'
-  StrCpy $gIdentityVolume $R0
-  StrCpy $gIdentityIndexHigh $R4
-  StrCpy $gIdentityIndexLow $R5
-  StrCpy $gIdentityOk 1
-${TAG}_identity_free:
-  System::Free $gIdentityBuffer
-  StrCpy $gIdentityBuffer 0
-${TAG}_identity_close:
-  System::Call 'kernel32::CloseHandle(p r0) i .r2 ?e'
-  Pop $gWinError
-  StrCmp $2 0 0 ${TAG}_identity_done
-  StrCpy $gIdentityOk 0
-${TAG}_identity_done:
-  StrCpy $gIdentityHandle 0
-FunctionEnd
-
-; Input: gProcPath. File IDs catch hard links; final paths catch reparse aliases,
-; including an alias when the destination file does not exist yet.
-Function ${PREFIX}IdentifyCandidate
-  StrCpy $gIdentityResult ${ID_UNKNOWN}
-  System::Call 'kernel32::GetLongPathNameW(w "$gProcPath", t .r0, i 1024) i .r1 ?e'
-  Pop $gWinError
-  StrCmp $1 0 ${TAG}_candidate_done
-  IntCmp $1 1024 ${TAG}_candidate_done ${TAG}_candidate_long_ok ${TAG}_candidate_done
-${TAG}_candidate_long_ok:
-  StrCpy $gIdentityPath $gProcPath
-  StrCpy $gIdentityIsDir 0
-  Call ${PREFIX}OpenIdentity
-  StrCmp $gIdentityOk 1 0 ${TAG}_candidate_done
-  StrCpy $gCandidateFinal $gIdentityFinal
-  StrCpy $gCandidateVolume $gIdentityVolume
-  StrCpy $gCandidateIndexHigh $gIdentityIndexHigh
-  StrCpy $gCandidateIndexLow $gIdentityIndexLow
-
-  IfFileExists "$INSTDIR\${APP_EXE}" 0 ${TAG}_target_missing
-  StrCpy $gIdentityPath "$INSTDIR\${APP_EXE}"
-  System::Call 'kernel32::GetLongPathNameW(w "$gIdentityPath", t .r0, i 1024) i .r1 ?e'
-  Pop $gWinError
-  StrCmp $1 0 ${TAG}_candidate_done
-  IntCmp $1 1024 ${TAG}_candidate_done ${TAG}_target_long_ok ${TAG}_candidate_done
-${TAG}_target_long_ok:
-  StrCpy $gIdentityIsDir 0
-  Call ${PREFIX}OpenIdentity
-  StrCmp $gIdentityOk 1 0 ${TAG}_candidate_done
-  StrCpy $gTargetFinal $gIdentityFinal
-  StrCmp $gCandidateVolume $gIdentityVolume 0 ${TAG}_different_file
-  StrCmp $gCandidateIndexHigh $gIdentityIndexHigh 0 ${TAG}_different_file
-  StrCmp $gCandidateIndexLow $gIdentityIndexLow ${TAG}_same_file ${TAG}_different_file
-
-; The destination does not exist yet (fresh install: even $INSTDIR may be
-; missing). Resolve the nearest existing ancestor directory and append the
-; missing tail, so a portable copy can never be mistaken for the installed one
-; and an unresolved path stays UNKNOWN.
-${TAG}_target_missing:
-  StrCpy $gMissingTail "\${APP_EXE}"
-  StrCpy $gMissingTries 0
-  StrCpy $gIdentityPath "$INSTDIR"
-${TAG}_missing_walk:
-  IntOp $gMissingTries $gMissingTries + 1
-  IntCmp $gMissingTries 32 ${TAG}_candidate_done 0 ${TAG}_candidate_done
-  IfFileExists "$gIdentityPath\*.*" ${TAG}_missing_open
-  ${${PREFIX}GetFileName} "$gIdentityPath" $0
-  StrCmp $0 "" ${TAG}_candidate_done
-  StrCpy $gMissingTail "\$0$gMissingTail"
-  ${${PREFIX}GetParent} "$gIdentityPath" $gIdentityPath
-  StrCmp $gIdentityPath "" ${TAG}_candidate_done
-  Goto ${TAG}_missing_walk
-${TAG}_missing_open:
-  StrCpy $gIdentityIsDir 0x02000000
-  Call ${PREFIX}OpenIdentity
-  StrCmp $gIdentityOk 1 0 ${TAG}_candidate_done
-  StrCpy $gTargetFinal "$gIdentityFinal$gMissingTail"
-  System::Call 'kernel32::lstrcmpiW(w "$gCandidateFinal", w "$gTargetFinal") i .r0'
-  StrCmp $0 0 ${TAG}_same_file ${TAG}_different_file
-
-${TAG}_same_file:
-  StrCpy $gIdentityResult ${ID_SAME}
+  StrCmp $1 0 image_probe_done
+  StrCpy $gImageState 0
   Return
-${TAG}_different_file:
-  StrCpy $gIdentityResult ${ID_DIFFERENT}
-${TAG}_candidate_done:
+image_probe_failed:
+  StrCmp $gWinError 2 image_probe_missing
+  StrCmp $gWinError 3 image_probe_missing
+  Return
+image_probe_missing:
+  StrCpy $gImageState 0
+image_probe_done:
 FunctionEnd
 !macroend
 
-; ---------------------------------------------------------------------------
-; Process scan. gProcState: 0 = no installed instance, 1 = installed instance
-; running, 2 = UNKNOWN (never treated as "not running").
-; ---------------------------------------------------------------------------
-!macro DEFINE_PROCESS_FUNCTION PREFIX TAG
-Function ${PREFIX}CheckInstalledProcess
-  StrCpy $gProcState 2
-  System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 ${TAG}_process_done
-  StrCmp $0 -1 ${TAG}_process_done
-  StrCpy $gSnapshot $0
-  System::Alloc 556
-  Pop $gProcEntry
-  StrCmp $gProcEntry 0 ${TAG}_process_cleanup
-  System::Call '*$gProcEntry(i 556)'
-  System::Call 'kernel32::Process32FirstW(p r0, p $gProcEntry) i .r1 ?e'
-  Pop $gWinError
-  StrCmp $1 0 ${TAG}_process_cleanup
-
-${TAG}_process_loop:
-  System::Call '*$gProcEntry(&i4 .r2, &i4 .r3, &i4 .r4, &i4 .r5, &i4 .r6, &i4 .r7, &i4 .r8, &i4 .r9, &i4 .r10, &w260 .r11)'
-  StrCpy $gProcPid $4
-  StrCpy $gProcName $R1
-  StrCmp $gProcName "${APP_EXE}" ${TAG}_process_candidate ${TAG}_process_next
-
-${TAG}_process_candidate:
-  System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i $gProcPid) p .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 ${TAG}_process_unknown
-  StrCpy $gProcHandle $0
-  System::Call 'kernel32::QueryFullProcessImageNameW(p r0, i 0, t .r1, *i 1024 .r3) i .r2 ?e'
-  Pop $gWinError
-  StrCmp $2 0 ${TAG}_process_close_unknown
-  StrCpy $gProcPath $1
-  ${${PREFIX}GetFileName} "$gProcPath" $gProcBase
-  StrCmp $gProcBase "${APP_EXE}" 0 ${TAG}_process_close_next
-  System::Call 'kernel32::CloseHandle(p $gProcHandle) i .r3 ?e'
-  Pop $gWinError
-  StrCpy $gProcHandle 0
-  StrCmp $3 0 ${TAG}_process_unknown
-  Call ${PREFIX}IdentifyCandidate
-  ; Only a completed comparison may dismiss a candidate.
-  StrCmp $gIdentityResult ${ID_SAME} ${TAG}_process_found
-  StrCmp $gIdentityResult ${ID_DIFFERENT} ${TAG}_process_next
-  Goto ${TAG}_process_unknown
-
-${TAG}_process_close_next:
-  System::Call 'kernel32::CloseHandle(p $gProcHandle) i .r3 ?e'
-  Pop $gWinError
-  StrCpy $gProcHandle 0
-  StrCmp $3 0 ${TAG}_process_unknown
-  Goto ${TAG}_process_next
-${TAG}_process_close_unknown:
-  System::Call 'kernel32::CloseHandle(p $gProcHandle) i .r3'
-  StrCpy $gProcHandle 0
-${TAG}_process_unknown:
-  StrCpy $gProcState 2
-  Goto ${TAG}_process_cleanup
-${TAG}_process_found:
-  StrCpy $gProcState 1
-  Goto ${TAG}_process_cleanup
-
-${TAG}_process_next:
-  System::Call 'kernel32::Process32NextW(p $gSnapshot, p $gProcEntry) i .r1 ?e'
-  Pop $gWinError
-  StrCmp $1 0 ${TAG}_process_end
-  Goto ${TAG}_process_loop
-${TAG}_process_end:
-  StrCmp $gWinError 18 ${TAG}_process_none
-  StrCpy $gProcState 2
-  Goto ${TAG}_process_cleanup
-${TAG}_process_none:
-  StrCpy $gProcState 0
-
-${TAG}_process_cleanup:
-  StrCmp $gProcHandle 0 ${TAG}_process_close_snapshot
-  System::Call 'kernel32::CloseHandle(p $gProcHandle) i .r1'
-  StrCpy $gProcHandle 0
-  StrCmp $1 0 0 ${TAG}_process_close_snapshot
-  StrCpy $gProcState 2
-${TAG}_process_close_snapshot:
-  StrCmp $gSnapshot 0 ${TAG}_process_free
-  System::Call 'kernel32::CloseHandle(p $gSnapshot) i .r1'
-  StrCpy $gSnapshot 0
-  StrCmp $1 0 0 ${TAG}_process_free
-  StrCpy $gProcState 2
-${TAG}_process_free:
-  StrCmp $gProcEntry 0 ${TAG}_process_done
-  System::Free $gProcEntry
-  StrCpy $gProcEntry 0
-${TAG}_process_done:
-FunctionEnd
-
-; A process that exits during inspection yields UNKNOWN (never DIFFERENT). The
-; whole scan is repeated a bounded number of times; persistent UNKNOWN stays
-; UNKNOWN and the caller must abort.
-Function ${PREFIX}CheckInstalledProcessStable
-  StrCpy $gProcTries 0
-${TAG}_stable_retry:
-  Call ${PREFIX}CheckInstalledProcess
-  StrCmp $gProcState 2 0 ${TAG}_stable_done
-  IntOp $gProcTries $gProcTries + 1
-  IntCmp $gProcTries 3 ${TAG}_stable_done ${TAG}_stable_sleep ${TAG}_stable_done
-${TAG}_stable_sleep:
-  Sleep 300
-  Goto ${TAG}_stable_retry
-${TAG}_stable_done:
-FunctionEnd
-!macroend
-
-!insertmacro DEFINE_LOCK_FUNCTIONS "" "i"
-!insertmacro DEFINE_LOCK_FUNCTIONS "un." "u"
-!insertmacro DEFINE_COMPARE_FUNCTION "" "i"
-!insertmacro DEFINE_IDENTITY_FUNCTIONS "" "i"
-!insertmacro DEFINE_IDENTITY_FUNCTIONS "un." "u"
-!insertmacro DEFINE_PROCESS_FUNCTION "" "i"
-!insertmacro DEFINE_PROCESS_FUNCTION "un." "u"
+!insertmacro DEFINE_LOCK_FUNCTIONS ""
+!insertmacro DEFINE_LOCK_FUNCTIONS "un."
+!insertmacro DEFINE_COMPARE_FUNCTION ""
+!insertmacro DEFINE_IMAGE_CHECK ""
+!insertmacro DEFINE_IMAGE_CHECK "un."
 
 ; ---------------------------------------------------------------------------
 ; Transaction design (install).
@@ -535,76 +325,39 @@ FunctionEnd
 ;     <name>.bak        verified byte-identical copy of the previous file
 ;     <name>.replacing  written BEFORE the file is replaced
 ;     reg.snapshot      previous registration (UTF-16, complete only once renamed)
-;     lnk.created / smdir.created   Start Menu items this transaction created
+;     smdir.created     Start Menu folder this transaction created
 ;     tx.committed      written after everything succeeded
 ;   Without tx.committed, any later run rolls the transaction back. Only names
 ;   listed here are ever deleted from the stage directory.
 ; ---------------------------------------------------------------------------
-!macro PAYLOAD_STOP FN LABEL
-  StrCpy $gName "${APP_EXE}"
+; Runs FN for one payload file name. NAME is passed to FN in gName.
+!macro PAYLOAD_NAME FN NAME
+  StrCpy $gName "${NAME}"
   Call ${FN}
-  StrCmp $gTxOk 1 +2
-  Goto ${LABEL}
-  StrCpy $gName "README.txt"
-  Call ${FN}
-  StrCmp $gTxOk 1 +2
-  Goto ${LABEL}
-  StrCpy $gName "LICENSE.txt"
-  Call ${FN}
-  StrCmp $gTxOk 1 +2
-  Goto ${LABEL}
-  StrCpy $gName "THIRD-PARTY-NOTICES.txt"
-  Call ${FN}
-  StrCmp $gTxOk 1 +2
-  Goto ${LABEL}
-  StrCpy $gName "Uninstall.exe"
-  Call ${FN}
-  StrCmp $gTxOk 1 +2
-  Goto ${LABEL}
 !macroend
 
+; The payload file names, in the order they are processed. Uninstall.exe is last.
 !macro PAYLOAD_ALL FN
-  StrCpy $gName "${APP_EXE}"
-  Call ${FN}
-  StrCpy $gName "README.txt"
-  Call ${FN}
-  StrCpy $gName "LICENSE.txt"
-  Call ${FN}
-  StrCpy $gName "THIRD-PARTY-NOTICES.txt"
-  Call ${FN}
-  StrCpy $gName "Uninstall.exe"
-  Call ${FN}
+  !insertmacro PAYLOAD_NAME ${FN} "${APP_EXE}"
+  !insertmacro PAYLOAD_NAME ${FN} "README.txt"
+  !insertmacro PAYLOAD_NAME ${FN} "LICENSE.txt"
+  !insertmacro PAYLOAD_NAME ${FN} "THIRD-PARTY-NOTICES.txt"
+  !insertmacro PAYLOAD_NAME ${FN} "Uninstall.exe"
 !macroend
 
-Function PrepareShortcutScript
-  StrCpy $gTxOk 0
-  ClearErrors
-  FileOpen $0 "$gStageDir\lnk.vbs" w
-  IfErrors shortcut_script_done
-  FileWriteUTF16LE /BOM $0 "On Error Resume Next$\r$\n"
-  FileWriteUTF16LE $0 "Set shell = CreateObject($\"WScript.Shell$\")$\r$\n"
-  FileWriteUTF16LE $0 "Set link = shell.CreateShortcut(WScript.Arguments(0))$\r$\n"
-  FileWriteUTF16LE $0 "argsExpected = link.Arguments$\r$\n"
-  FileWriteUTF16LE $0 "descExpected = link.Description$\r$\n"
-  FileWriteUTF16LE $0 "iconExpected = link.IconLocation$\r$\n"
-  FileWriteUTF16LE $0 "hotkeyExpected = link.Hotkey$\r$\n"
-  FileWriteUTF16LE $0 "link.TargetPath = WScript.Arguments(1)$\r$\n"
-  FileWriteUTF16LE $0 "link.WorkingDirectory = WScript.Arguments(2)$\r$\n"
-  FileWriteUTF16LE $0 "link.Save$\r$\n"
-  FileWriteUTF16LE $0 "If Err.Number <> 0 Then WScript.Quit 10$\r$\n"
-  FileWriteUTF16LE $0 "Set check = shell.CreateShortcut(WScript.Arguments(0))$\r$\n"
-  FileWriteUTF16LE $0 "If Err.Number <> 0 Then WScript.Quit 11$\r$\n"
-  FileWriteUTF16LE $0 "If LCase(check.TargetPath) <> LCase(WScript.Arguments(1)) Then WScript.Quit 12$\r$\n"
-  FileWriteUTF16LE $0 "If check.Arguments <> argsExpected Then WScript.Quit 13$\r$\n"
-  FileWriteUTF16LE $0 "If LCase(check.WorkingDirectory) <> LCase(WScript.Arguments(2)) Then WScript.Quit 14$\r$\n"
-  FileWriteUTF16LE $0 "If check.Description <> descExpected Then WScript.Quit 15$\r$\n"
-  FileWriteUTF16LE $0 "If check.IconLocation <> iconExpected Then WScript.Quit 16$\r$\n"
-  FileWriteUTF16LE $0 "If check.Hotkey <> hotkeyExpected Then WScript.Quit 17$\r$\n"
-  FileClose $0
-  IfErrors shortcut_script_done
-  StrCpy $gTxOk 1
-shortcut_script_done:
-FunctionEnd
+; Same order, but jumps to LABEL as soon as FN leaves gTxOk <> 1.
+!macro PAYLOAD_STEP FN LABEL NAME
+  !insertmacro PAYLOAD_NAME ${FN} "${NAME}"
+  StrCmp $gTxOk 1 +2
+  Goto ${LABEL}
+!macroend
+!macro PAYLOAD_STOP FN LABEL
+  !insertmacro PAYLOAD_STEP ${FN} ${LABEL} "${APP_EXE}"
+  !insertmacro PAYLOAD_STEP ${FN} ${LABEL} "README.txt"
+  !insertmacro PAYLOAD_STEP ${FN} ${LABEL} "LICENSE.txt"
+  !insertmacro PAYLOAD_STEP ${FN} ${LABEL} "THIRD-PARTY-NOTICES.txt"
+  !insertmacro PAYLOAD_STEP ${FN} ${LABEL} "Uninstall.exe"
+!macroend
 
 Function CleanupOne
   Delete "$gStageDir\$gName.new"
@@ -621,13 +374,11 @@ Function CleanupStage
   !insertmacro PAYLOAD_ALL CleanupOne
   Delete "$gStageDir\reg.snapshot"
   Delete "$gStageDir\reg.snapshot.tmp"
-  Delete "$gStageDir\lnk.created"
   Delete "$gStageDir\lnk.bak"
   Delete "$gStageDir\lnk.bak.tmp"
   Delete "$gStageDir\lnk.restore.tmp"
   Delete "$gStageDir\UaSwitch.lnk.new.lnk"
   Delete "$gStageDir\lnk.replacing"
-  Delete "$gStageDir\lnk.vbs"
   Delete "$gStageDir\smdir.created"
   Delete "$gStageDir\instdir.created"
   Delete "$gStageDir\tx.committed"
@@ -663,327 +414,212 @@ staged_close_invalid:
 staged_invalid:
 FunctionEnd
 
-; Registry helpers return ABSENT=0, PRESENT=1, UNKNOWN=2. String values over
-; 1022 UTF-16 code units fail closed because NSIS strings have a fixed limit.
-Function RegKeyState
+; Registry state helpers return ABSENT=0, PRESENT=1, UNKNOWN=2 in gRegState.
+; Any error other than "not found" is UNKNOWN, never ABSENT.
+!macro DEFINE_REG_STATE PREFIX
+Function ${PREFIX}RegKeyState
   StrCpy $gRegState 2
   StrCpy $gRegKeyHandle 0
   System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 2 reg_key_absent
-  StrCmp $1 0 0 reg_key_done
+  StrCmp $1 2 key_absent
+  StrCmp $1 0 0 key_done
   StrCpy $gRegKeyHandle $0
   System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r1'
   StrCpy $gRegKeyHandle 0
-  StrCmp $1 0 0 reg_key_done
+  StrCmp $1 0 0 key_done
   StrCpy $gRegState 1
   Return
-reg_key_absent:
+key_absent:
   StrCpy $gRegState 0
-reg_key_done:
+key_done:
 FunctionEnd
 
-Function RegValueState
+; Also returns the value type in gRegType and its byte size in gRegValueSize.
+Function ${PREFIX}RegValueState
   StrCpy $gRegState 2
   StrCpy $gRegKeyHandle 0
   System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 2 reg_value_absent
-  StrCmp $1 0 0 reg_value_done
+  StrCmp $1 2 absent
+  StrCmp $1 0 0 done
   StrCpy $gRegKeyHandle $0
   StrCpy $gRegType 0
   StrCpy $gRegValueSize 0
   System::Call 'advapi32::RegQueryValueExW(p $gRegKeyHandle, w "$gRegName", p 0, *i .r2, p 0, *i .r3) i .r1'
-  StrCmp $1 2 reg_value_close_absent
-  StrCmp $1 0 0 reg_value_close
+  StrCmp $1 2 close_absent
+  StrCmp $1 0 0 close
   StrCpy $gRegType $2
   StrCpy $gRegValueSize $3
   StrCpy $gRegState 1
-  Goto reg_value_close
-reg_value_close_absent:
+  Goto close
+close_absent:
   StrCpy $gRegState 0
-reg_value_close:
+close:
   System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r5'
   StrCpy $gRegKeyHandle 0
-  StrCmp $5 0 reg_value_return
+  StrCmp $5 0 done
   StrCpy $gRegState 2
-reg_value_return:
   Return
-reg_value_absent:
+absent:
   StrCpy $gRegState 0
-reg_value_done:
+done:
 FunctionEnd
-
-Function ReadRegRaw
+!macroend
+!insertmacro DEFINE_REG_STATE ""
+!insertmacro DEFINE_REG_STATE "un."
+!macro DEFINE_READ_REG_RAW PREFIX
+Function ${PREFIX}ReadRegRaw
   StrCpy $gRegData ""
   StrCpy $gRegState 2
   StrCpy $gRegKeyHandle 0
   StrCpy $gRegBuffer 0
   System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 0 0 read_reg_done
+  StrCmp $1 0 0 rr_done
   StrCpy $gRegKeyHandle $0
   StrCpy $gRegBufferSize $gRegValueSize
-  StrCmp $gRegType 1 read_reg_add_terminator
-  StrCmp $gRegType 2 read_reg_add_terminator
-  Goto read_reg_allocate
-read_reg_add_terminator:
-  IntCmp $gRegValueSize 2046 read_reg_string_bounded read_reg_string_bounded read_reg_close
-read_reg_string_bounded:
-  ; Registry lengths normally include a terminator. Allocate one extra WCHAR
-  ; anyway so malformed-but-bounded input cannot make lstrcpyW over-read.
+  StrCmp $gRegType 1 rr_add_terminator
+  StrCmp $gRegType 2 rr_add_terminator
+  Goto rr_allocate
+rr_add_terminator:
+  IntCmp $gRegValueSize 2046 rr_string_bounded rr_string_bounded rr_close
+rr_string_bounded:
+  ; Keep a terminating WCHAR in our buffer even when registry data is malformed.
   IntOp $gRegBufferSize $gRegBufferSize + 2
-read_reg_allocate:
+rr_allocate:
   System::Alloc $gRegBufferSize
   Pop $gRegBuffer
-  StrCmp $gRegBuffer 0 read_reg_close
+  StrCmp $gRegBuffer 0 rr_close
   System::Call 'ntdll::RtlZeroMemory(p $gRegBuffer, p $gRegBufferSize)'
   System::Call 'advapi32::RegQueryValueExW(p $gRegKeyHandle, w "$gRegName", p 0, *i .r2, p $gRegBuffer, *i $gRegBufferSize .r3) i .r1'
-  StrCmp $1 0 0 read_reg_free
-  StrCmp $2 $gRegType 0 read_reg_free
-  StrCmp $3 $gRegValueSize 0 read_reg_free
-  StrCmp $gRegType 4 read_reg_dword
+  StrCmp $1 0 0 rr_free
+  StrCmp $2 $gRegType 0 rr_free
+  StrCmp $3 $gRegValueSize 0 rr_free
+  StrCmp $gRegType 4 rr_dword
   StrCpy $gRunEmbeddedNul 0
-  StrCmp $gRegType 1 read_reg_check_string
-  StrCmp $gRegType 2 read_reg_check_string
-  Goto read_reg_copy_string
-read_reg_check_string:
-  Call CheckRawString
-read_reg_copy_string:
+  StrCmp $gRegType 1 rr_check_string
+  StrCmp $gRegType 2 rr_check_string
+  Goto rr_copy_string
+rr_check_string:
+  Call ${PREFIX}CheckRawString
+rr_copy_string:
   System::Call 'kernel32::lstrcpyW(t .r4, p $gRegBuffer) p .r5'
   StrCpy $gRegData $4
   StrCpy $gRegState 1
-  Goto read_reg_free
-read_reg_dword:
+  Goto rr_free
+rr_dword:
   System::Call '*$gRegBuffer(i .r4)'
   IntFmt $gRegData "%u" $4
   StrCpy $gRegState 1
-read_reg_free:
+rr_free:
   System::Free $gRegBuffer
   StrCpy $gRegBuffer 0
-read_reg_close:
+rr_close:
   System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r5'
   StrCpy $gRegKeyHandle 0
-  StrCmp $5 0 read_reg_done
+  StrCmp $5 0 rr_done
   StrCpy $gRegState 2
-read_reg_done:
+rr_done:
 FunctionEnd
+!macroend
+!insertmacro DEFINE_READ_REG_RAW ""
+!insertmacro DEFINE_READ_REG_RAW "un."
 
 ; Marks a malformed or embedded-NUL string as unsuitable for path ownership
 ; checks. The raw journal uses the separate byte reader and preserves it exactly.
-!macro DEFINE_CHECK_RAW_STRING PREFIX TAG
+!macro DEFINE_CHECK_RAW_STRING PREFIX
 Function ${PREFIX}CheckRawString
   IntOp $8 $gRegValueSize % 2
-  StrCmp $8 0 0 ${TAG}_invalid
+  StrCmp $8 0 0 crs_invalid
   StrCpy $6 0
-${TAG}_loop:
-  IntCmp $6 $gRegValueSize ${TAG}_done ${TAG}_read ${TAG}_read
-${TAG}_read:
+crs_loop:
+  IntCmp $6 $gRegValueSize crs_done crs_read crs_read
+crs_read:
   IntOp $gJournalPtr $gRegBuffer + $6
   System::Call '*$gJournalPtr(&i2 .r8)'
-  StrCmp $8 0 0 ${TAG}_next
+  StrCmp $8 0 0 crs_next
   IntOp $9 $6 + 2
-  StrCmp $9 $gRegValueSize ${TAG}_done ${TAG}_invalid
-${TAG}_next:
+  StrCmp $9 $gRegValueSize crs_done crs_invalid
+crs_next:
   IntOp $6 $6 + 2
-  Goto ${TAG}_loop
-${TAG}_invalid:
+  Goto crs_loop
+crs_invalid:
   StrCpy $gRunEmbeddedNul 1
-${TAG}_done:
+crs_done:
 FunctionEnd
 !macroend
-!insertmacro DEFINE_CHECK_RAW_STRING "" "check_raw_string"
-!insertmacro DEFINE_CHECK_RAW_STRING "un." "un_check_raw_string"
+!insertmacro DEFINE_CHECK_RAW_STRING ""
+!insertmacro DEFINE_CHECK_RAW_STRING "un."
 
-Function ReadInstallLocation
+; The registered InstallLocation (gRegData). A non-string or malformed value is UNKNOWN.
+!macro DEFINE_READ_INSTALL_LOCATION PREFIX
+Function ${PREFIX}ReadInstallLocation
   StrCpy $gRegData ""
   StrCpy $gRegPath "${UNINSTALL_KEY}"
   StrCpy $gRegName "InstallLocation"
-  Call RegValueState
-  StrCmp $gRegState 1 0 read_install_done
-  StrCmp $gRegType 1 read_install_read
-  StrCmp $gRegType 2 read_install_read
+  Call ${PREFIX}RegValueState
+  StrCmp $gRegState 1 0 done
+  StrCmp $gRegType 1 read
+  StrCmp $gRegType 2 read
   StrCpy $gRegState 2
   Return
-read_install_read:
-  Call ReadRegRaw
-  StrCmp $gRunEmbeddedNul 1 0 read_install_done
+read:
+  Call ${PREFIX}ReadRegRaw
+  StrCmp $gRunEmbeddedNul 1 0 done
   StrCpy $gRegState 2
-read_install_done:
+done:
 FunctionEnd
-
+!macroend
+!insertmacro DEFINE_READ_INSTALL_LOCATION ""
+!insertmacro DEFINE_READ_INSTALL_LOCATION "un."
 ; --- previous registration snapshot -----------------------------------------
-Function un.RegKeyState
-  StrCpy $gRegState 2
-  StrCpy $gRegKeyHandle 0
-  System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 2 un_reg_key_absent
-  StrCmp $1 0 0 un_reg_key_done
-  StrCpy $gRegKeyHandle $0
-  System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r1'
-  StrCpy $gRegKeyHandle 0
-  StrCmp $1 0 0 un_reg_key_done
-  StrCpy $gRegState 1
-  Return
-un_reg_key_absent:
-  StrCpy $gRegState 0
-un_reg_key_done:
-FunctionEnd
-
-Function un.RegValueState
-  StrCpy $gRegState 2
-  StrCpy $gRegKeyHandle 0
-  System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 2 un_reg_value_absent
-  StrCmp $1 0 0 un_reg_value_done
-  StrCpy $gRegKeyHandle $0
-  StrCpy $gRegType 0
-  StrCpy $gRegValueSize 0
-  System::Call 'advapi32::RegQueryValueExW(p $gRegKeyHandle, w "$gRegName", p 0, *i .r2, p 0, *i .r3) i .r1'
-  StrCmp $1 2 un_un_reg_value_close_absent
-  StrCmp $1 0 0 un_reg_value_close
-  StrCpy $gRegType $2
-  StrCpy $gRegValueSize $3
-  StrCpy $gRegState 1
-  Goto un_reg_value_close
-un_un_reg_value_close_absent:
-  StrCpy $gRegState 0
-un_reg_value_close:
-  System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r5'
-  StrCpy $gRegKeyHandle 0
-  StrCmp $5 0 un_reg_value_return
-  StrCpy $gRegState 2
-un_reg_value_return:
-  Return
-un_reg_value_absent:
-  StrCpy $gRegState 0
-un_reg_value_done:
-FunctionEnd
-
-Function un.ReadRegRaw
-  StrCpy $gRegData ""
-  StrCpy $gRegState 2
-  StrCpy $gRegKeyHandle 0
-  StrCpy $gRegBuffer 0
-  System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 0 0 un_read_reg_done
-  StrCpy $gRegKeyHandle $0
-  StrCpy $gRegBufferSize $gRegValueSize
-  StrCmp $gRegType 1 un_read_reg_add_terminator
-  StrCmp $gRegType 2 un_read_reg_add_terminator
-  Goto un_read_reg_allocate
-un_read_reg_add_terminator:
-  IntCmp $gRegValueSize 2046 un_read_reg_string_bounded un_read_reg_string_bounded un_read_reg_close
-un_read_reg_string_bounded:
-  ; Keep a terminating WCHAR inside our own buffer even if the registry data
-  ; does not contain one.
-  IntOp $gRegBufferSize $gRegBufferSize + 2
-un_read_reg_allocate:
-  System::Alloc $gRegBufferSize
-  Pop $gRegBuffer
-  StrCmp $gRegBuffer 0 un_read_reg_close
-  System::Call 'ntdll::RtlZeroMemory(p $gRegBuffer, p $gRegBufferSize)'
-  System::Call 'advapi32::RegQueryValueExW(p $gRegKeyHandle, w "$gRegName", p 0, *i .r2, p $gRegBuffer, *i $gRegBufferSize .r3) i .r1'
-  StrCmp $1 0 0 un_read_reg_free
-  StrCmp $2 $gRegType 0 un_read_reg_free
-  StrCmp $3 $gRegValueSize 0 un_read_reg_free
-  StrCmp $gRegType 4 un_read_reg_dword
-  StrCpy $gRunEmbeddedNul 0
-  StrCmp $gRegType 1 un_read_reg_check_string
-  StrCmp $gRegType 2 un_read_reg_check_string
-  Goto un_read_reg_copy_string
-un_read_reg_check_string:
-  Call un.CheckRawString
-un_read_reg_copy_string:
-  System::Call 'kernel32::lstrcpyW(t .r4, p $gRegBuffer) p .r5'
-  StrCpy $gRegData $4
-  StrCpy $gRegState 1
-  Goto un_read_reg_free
-un_read_reg_dword:
-  System::Call '*$gRegBuffer(i .r4)'
-  IntFmt $gRegData "%u" $4
-  StrCpy $gRegState 1
-un_read_reg_free:
-  System::Free $gRegBuffer
-  StrCpy $gRegBuffer 0
-un_read_reg_close:
-  System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r5'
-  StrCpy $gRegKeyHandle 0
-  StrCmp $5 0 un_read_reg_done
-  StrCpy $gRegState 2
-un_read_reg_done:
-FunctionEnd
-
 ; Read exact registry bytes into gRegBuffer. Supports the registry types that
 ; the transaction journal can restore. The per-value cap is 64 KiB.
-!macro DEFINE_REG_RAW_BYTES PREFIX TAG
-Function ${PREFIX}ReadRegRawBytes
+Function ReadRegRawBytes
   StrCpy $gRegState 2
   StrCpy $gRegKeyHandle 0
   StrCpy $gRegBuffer 0
-  StrCmp $gRegValueSize 0 ${TAG}_zero_length
-  IntCmp $gRegValueSize 65536 ${TAG}_length_ok ${TAG}_length_ok ${TAG}_bytes_done
-  Goto ${TAG}_length_ok
-${TAG}_zero_length:
+  StrCmp $gRegValueSize 0 bytes_zero_length
+  IntCmp $gRegValueSize 65536 bytes_length_ok bytes_length_ok bytes_done
+bytes_zero_length:
   StrCpy $gRegBufferSize 1
-  Goto ${TAG}_validate_type
-${TAG}_length_ok:
+  Goto bytes_validate_type
+bytes_length_ok:
   StrCpy $gRegBufferSize $gRegValueSize
-${TAG}_validate_type:
-  StrCmp $gRegType 1 ${TAG}_string_type
-  StrCmp $gRegType 2 ${TAG}_string_type
-  StrCmp $gRegType 3 ${TAG}_valid_type
-  StrCmp $gRegType 4 ${TAG}_dword_type
-  StrCmp $gRegType 7 ${TAG}_string_type
-  StrCmp $gRegType 11 ${TAG}_qword_type
-  Goto ${TAG}_bytes_done
-${TAG}_string_type:
+bytes_validate_type:
+  StrCmp $gRegType 1 bytes_string_type
+  StrCmp $gRegType 2 bytes_string_type
+  StrCmp $gRegType 3 bytes_valid_type
+  StrCmp $gRegType 4 bytes_dword_type
+  StrCmp $gRegType 7 bytes_string_type
+  StrCmp $gRegType 11 bytes_qword_type
+  Goto bytes_done
+bytes_string_type:
   IntOp $4 $gRegValueSize % 2
-  StrCmp $4 0 ${TAG}_valid_type ${TAG}_bytes_done
-${TAG}_dword_type:
-  StrCmp $gRegValueSize 4 ${TAG}_valid_type ${TAG}_bytes_done
-${TAG}_qword_type:
-  StrCmp $gRegValueSize 8 ${TAG}_valid_type ${TAG}_bytes_done
-${TAG}_valid_type:
+  StrCmp $4 0 bytes_valid_type bytes_done
+bytes_dword_type:
+  StrCmp $gRegValueSize 4 bytes_valid_type bytes_done
+bytes_qword_type:
+  StrCmp $gRegValueSize 8 bytes_valid_type bytes_done
+bytes_valid_type:
   System::Call 'advapi32::RegOpenKeyExW(p -2147483647, w "$gRegPath", i 0, i 1, *p .r0) i .r1'
-  StrCmp $1 0 0 ${TAG}_bytes_done
+  StrCmp $1 0 0 bytes_done
   StrCpy $gRegKeyHandle $0
   System::Alloc $gRegBufferSize
   Pop $gRegBuffer
-  StrCmp $gRegBuffer 0 ${TAG}_close_key
+  StrCmp $gRegBuffer 0 bytes_close_key
   System::Call 'ntdll::RtlZeroMemory(p $gRegBuffer, p $gRegBufferSize)'
   System::Call 'advapi32::RegQueryValueExW(p $gRegKeyHandle, w "$gRegName", p 0, *i .r2, p $gRegBuffer, *i $gRegValueSize .r3) i .r1'
-  StrCmp $1 0 0 ${TAG}_free_buffer
-  StrCmp $2 $gRegType 0 ${TAG}_free_buffer
-  StrCmp $3 $gRegValueSize 0 ${TAG}_free_buffer
+  StrCmp $1 0 0 bytes_close_key
+  StrCmp $2 $gRegType 0 bytes_close_key
+  StrCmp $3 $gRegValueSize 0 bytes_close_key
   StrCpy $gRegState 1
-${TAG}_free_buffer:
-  StrCmp $gRegBuffer 0 ${TAG}_close_key
-  ; Keep the exact buffer for the journal caller; it frees it after use.
-  Goto ${TAG}_close_key
-${TAG}_close_key:
-  StrCmp $gRegKeyHandle 0 ${TAG}_bytes_done
+  ; The buffer is kept for the caller, which frees it after use.
+bytes_close_key:
+  StrCmp $gRegKeyHandle 0 bytes_done
   System::Call 'advapi32::RegCloseKey(p $gRegKeyHandle) i .r5'
   StrCpy $gRegKeyHandle 0
-  StrCmp $5 0 ${TAG}_bytes_done
+  StrCmp $5 0 bytes_done
   StrCpy $gRegState 2
-${TAG}_bytes_done:
-FunctionEnd
-!macroend
-!insertmacro DEFINE_REG_RAW_BYTES "" "reg_bytes"
-
-Function un.ReadInstallLocation
-  StrCpy $gRegData ""
-  StrCpy $gRegPath "${UNINSTALL_KEY}"
-  StrCpy $gRegName "InstallLocation"
-  Call un.RegValueState
-  StrCmp $gRegState 1 0 un_read_install_done
-  StrCmp $gRegType 1 un_read_install_read
-  StrCmp $gRegType 2 un_read_install_read
-  StrCpy $gRegState 2
-  Return
-un_read_install_read:
-  Call un.ReadRegRaw
-  StrCmp $gRunEmbeddedNul 1 0 un_read_install_done
-  StrCpy $gRegState 2
-un_read_install_done:
+bytes_done:
 FunctionEnd
 
 Function SnapshotRegValue
@@ -1217,7 +853,6 @@ journal_load_free:
 journal_load_close:
   System::Call 'kernel32::CloseHandle(p $gSnapHandle) i .r0'
   StrCpy $gSnapOpen 0
-  Goto journal_load_done
 journal_load_done:
 FunctionEnd
 
@@ -1643,47 +1278,43 @@ Function WriteRegistration
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
-  StrCpy $gEstimatedSize 0
-  ${GetSize} "$INSTDIR" "/M=${APP_EXE} /S=0K /G=0" $0 $1 $2
+  ; Size in KB of the files directly in the install directory (not the stage subdirectory).
+  ${GetSize} "$INSTDIR" "/S=0K /G=0" $0 $1 $2
   IfErrors write_registration_done
-  IntOp $gEstimatedSize $gEstimatedSize + $0
-  ${GetSize} "$INSTDIR" "/M=README.txt /S=0K /G=0" $0 $1 $2
-  IfErrors write_registration_done
-  IntOp $gEstimatedSize $gEstimatedSize + $0
-  ${GetSize} "$INSTDIR" "/M=LICENSE.txt /S=0K /G=0" $0 $1 $2
-  IfErrors write_registration_done
-  IntOp $gEstimatedSize $gEstimatedSize + $0
-  ${GetSize} "$INSTDIR" "/M=THIRD-PARTY-NOTICES.txt /S=0K /G=0" $0 $1 $2
-  IfErrors write_registration_done
-  IntOp $gEstimatedSize $gEstimatedSize + $0
-  ${GetSize} "$INSTDIR" "/M=Uninstall.exe /S=0K /G=0" $0 $1 $2
-  IfErrors write_registration_done
-  IntOp $gEstimatedSize $gEstimatedSize + $0
-  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $gEstimatedSize
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
   IfErrors write_registration_done
   StrCpy $gTxOk 1
 write_registration_done:
 FunctionEnd
 
 ; --- per-file steps ---------------------------------------------------------
-Function TxBackupOne
+; Copies gCopySrc to gCopyTmp, proves the copy byte-identical, then moves it to
+; gCopyDst, so gCopyDst never holds an unverified copy. gTxOk is 1 only on success.
+Function CopyVerified
   StrCpy $gTxOk 0
-  Delete "$gStageDir\$gName.bak.tmp"
-  IfFileExists "$INSTDIR\$gName" 0 backup_none
-  System::Call 'kernel32::CopyFileW(w "$INSTDIR\$gName", w "$gStageDir\$gName.bak.tmp", i 0) i .r0 ?e'
+  Delete "$gCopyTmp"
+  System::Call 'kernel32::CopyFileW(w "$gCopySrc", w "$gCopyTmp", i 0) i .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 backup_done
-  StrCpy $gCmpA "$INSTDIR\$gName"
-  StrCpy $gCmpB "$gStageDir\$gName.bak.tmp"
+  StrCmp $0 0 copy_done
+  StrCpy $gCmpA "$gCopySrc"
+  StrCpy $gCmpB "$gCopyTmp"
   Call FilesIdentical
-  StrCmp $gCmpResult ${ID_SAME} 0 backup_done
-  System::Call 'kernel32::MoveFileExW(w "$gStageDir\$gName.bak.tmp", w "$gStageDir\$gName.bak", i 9) i .r0 ?e'
+  StrCmp $gCmpResult ${ID_SAME} 0 copy_done
+  System::Call 'kernel32::MoveFileExW(w "$gCopyTmp", w "$gCopyDst", i 9) i .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 backup_done
+  StrCmp $0 0 copy_done
   StrCpy $gTxOk 1
-  Return
-backup_none:
+copy_done:
+FunctionEnd
+
+; Verified backup of the installed file gName, if there is one.
+Function TxBackupOne
   StrCpy $gTxOk 1
+  IfFileExists "$INSTDIR\$gName" 0 backup_done
+  StrCpy $gCopySrc "$INSTDIR\$gName"
+  StrCpy $gCopyTmp "$gStageDir\$gName.bak.tmp"
+  StrCpy $gCopyDst "$gStageDir\$gName.bak"
+  Call CopyVerified
 backup_done:
 FunctionEnd
 
@@ -1732,23 +1363,16 @@ Function TxRollback
   StrCpy $gRollbackOk 0
   Goto rollback_smdir
 rollback_restore_lnk:
-  ; Keep the original until the restored shortcut has been verified.
-  Delete "$gStageDir\lnk.restore.tmp"
-  System::Call 'kernel32::CopyFileW(w "$gStageDir\lnk.bak", w "$gStageDir\lnk.restore.tmp", i 0) i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 rollback_lnk_failed
-  StrCpy $gCmpA "$gStageDir\lnk.bak"
-  StrCpy $gCmpB "$gStageDir\lnk.restore.tmp"
-  Call FilesIdentical
-  StrCmp $gCmpResult ${ID_SAME} 0 rollback_lnk_failed
-  System::Call 'kernel32::MoveFileExW(w "$gStageDir\lnk.restore.tmp", w "${SM_DIR}\UaSwitch.lnk", i 9) i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 rollback_lnk_failed
+  ; Keep the original lnk.bak until the restored shortcut has been verified.
+  StrCpy $gCopySrc "$gStageDir\lnk.bak"
+  StrCpy $gCopyTmp "$gStageDir\lnk.restore.tmp"
+  StrCpy $gCopyDst "${SM_DIR}\UaSwitch.lnk"
+  Call CopyVerified
+  StrCmp $gTxOk 1 0 rollback_lnk_failed
   StrCpy $gCmpA "$gStageDir\lnk.bak"
   StrCpy $gCmpB "${SM_DIR}\UaSwitch.lnk"
   Call FilesIdentical
-  StrCmp $gCmpResult ${ID_SAME} 0 rollback_lnk_failed
-  Goto rollback_smdir
+  StrCmp $gCmpResult ${ID_SAME} rollback_smdir
 rollback_lnk_failed:
   StrCpy $gRollbackOk 0
 rollback_smdir:
@@ -1812,8 +1436,6 @@ check_uninstaller_owner:
   Call FilesIdentical
   StrCmp $gCmpResult ${ID_SAME} check_scan_next
   ; A nonidentical orphan has no trustworthy ownership proof; fail closed.
-  Goto check_uninstaller_foreign
-check_uninstaller_foreign:
   FindClose $6
   StrCpy $gTxOk 0
   StrCpy $gFatalMessage "Uninstall.exe не вдалося підтвердити як деінсталятор UaSwitch цього або попереднього випуску. Файли не змінено."
@@ -1838,13 +1460,8 @@ Function TxInstall
   StrCpy $gInstallDirCreated 0
   StrCpy $gStageDir "$INSTDIR\${STAGE_NAME}"
 
-  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 -1 tx_install_dir_missing
-  Goto tx_install_dir_checked
-tx_install_dir_missing:
+  IfFileExists "$INSTDIR\*.*" +2 0
   StrCpy $gInstallDirCreated 1
-tx_install_dir_checked:
   ClearErrors
   CreateDirectory "$INSTDIR"
   IfErrors tx_prepare_failed
@@ -1881,68 +1498,45 @@ tx_stage_ready:
   StrCpy $gFatalMessage "Не вдалося зберегти попередню реєстрацію. Нічого не змінено."
   Goto tx_prepare_failed
   !insertmacro PAYLOAD_STOP TxBackupOne tx_backup_failed
-  IfFileExists "${SM_DIR}\UaSwitch.lnk" 0 tx_no_old_lnk
-  System::Call 'kernel32::CopyFileW(w "${SM_DIR}\UaSwitch.lnk", w "$gStageDir\lnk.bak.tmp", i 0) i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 tx_backup_failed
-  StrCpy $gCmpA "${SM_DIR}\UaSwitch.lnk"
-  StrCpy $gCmpB "$gStageDir\lnk.bak.tmp"
-  Call FilesIdentical
-  StrCmp $gCmpResult ${ID_SAME} 0 tx_backup_failed
-  System::Call 'kernel32::MoveFileExW(w "$gStageDir\lnk.bak.tmp", w "$gStageDir\lnk.bak", i 9) i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 tx_backup_failed
-  System::Call 'kernel32::CopyFileW(w "$gStageDir\lnk.bak", w "$gStageDir\UaSwitch.lnk.new.lnk", i 0) i .r0 ?e'
-  Pop $gWinError
-  StrCmp $0 0 tx_backup_failed
-  Call PrepareShortcutScript
-  StrCmp $gTxOk 1 0 tx_backup_failed
+  IfFileExists "${SM_DIR}\UaSwitch.lnk" 0 tx_create_shortcut
+  StrCpy $gCopySrc "${SM_DIR}\UaSwitch.lnk"
+  StrCpy $gCopyTmp "$gStageDir\lnk.bak.tmp"
+  StrCpy $gCopyDst "$gStageDir\lnk.bak"
+  Call CopyVerified
+  StrCmp $gTxOk 1 tx_create_shortcut tx_backup_failed
+tx_create_shortcut:
+  ; CreateShortcut uses the current output directory as the shortcut's working directory.
   ClearErrors
-  nsExec::ExecToLog '"$SYSDIR\cscript.exe" //NoLogo "$gStageDir\lnk.vbs" "$gStageDir\UaSwitch.lnk.new.lnk" "$INSTDIR\${APP_EXE}" "$INSTDIR"'
-  Pop $0
-  StrCmp $0 "error" tx_wsh_unavailable
-  IntCmp $0 0 tx_lnk_ready tx_shortcut_verify_failed tx_shortcut_verify_failed
-tx_no_old_lnk:
-  ClearErrors
-  CreateShortcut "$gStageDir\UaSwitch.lnk.new.lnk" "$INSTDIR\${APP_EXE}"
-  IfErrors tx_backup_failed
-  Call PrepareShortcutScript
-  StrCmp $gTxOk 1 0 tx_backup_failed
-  ClearErrors
-  nsExec::ExecToLog '"$SYSDIR\cscript.exe" //NoLogo "$gStageDir\lnk.vbs" "$gStageDir\UaSwitch.lnk.new.lnk" "$INSTDIR\${APP_EXE}" "$INSTDIR"'
-  Pop $0
-  StrCmp $0 "error" tx_wsh_unavailable
-  IntCmp $0 0 tx_lnk_ready tx_shortcut_verify_failed tx_shortcut_verify_failed
-tx_lnk_ready:
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$gStageDir\UaSwitch.lnk.new.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${APP_NAME}"
+  IfErrors tx_shortcut_prepare_failed
+  SetOutPath "$TEMP"
   IfFileExists "${SM_DIR}\*.*" +3 0
   FileOpen $0 "$gStageDir\smdir.created" w
   FileClose $0
   !insertmacro TEST_POINT "after_prepare" tx_fail
 
   ; Last guard: the installed image must not be running right before replacing.
-  Call CheckInstalledProcessStable
-  StrCmp $gProcState 0 tx_process_clear
-  StrCmp $gProcState 1 tx_app_running
-  StrCpy $gFatalMessage "Повторна перевірка процесів не вдалася. Файли не замінено."
-  Goto tx_prepare_failed
-tx_app_running:
-  StrCpy $gFatalMessage "Встановлений UaSwitch запустився перед заміною. Файли не замінено."
+  Call CheckInstalledImage
+  StrCmp $gImageState 0 tx_process_clear
+  StrCpy $gFatalMessage "${MSG_IMAGE_BUSY} Нічого не змінено."
   Goto tx_prepare_failed
 tx_process_clear:
+  !insertmacro TEST_POINT "after_image_check" tx_fail
 
   !insertmacro PAYLOAD_STOP TxReplaceOne tx_replace_failed
   !insertmacro TEST_POINT "after_replace" tx_fail
 
   ClearErrors
   CreateDirectory "${SM_DIR}"
-  IfErrors tx_registration_failed
+  IfErrors tx_shortcut_failed
   ClearErrors
   FileOpen $0 "$gStageDir\lnk.replacing" w
-  IfErrors tx_registration_failed
+  IfErrors tx_shortcut_failed
   FileClose $0
   System::Call 'kernel32::MoveFileExW(w "$gStageDir\UaSwitch.lnk.new.lnk", w "${SM_DIR}\UaSwitch.lnk", i 9) i .r0 ?e'
   Pop $gWinError
-  StrCmp $0 0 tx_registration_failed
+  StrCmp $0 0 tx_shortcut_failed
   !insertmacro TEST_POINT "after_shortcut" tx_fail
 
   Call WriteRegistration
@@ -1964,16 +1558,13 @@ tx_process_clear:
 tx_backup_failed:
   StrCpy $gFatalMessage "Не вдалося створити перевірену резервну копію встановлених файлів. Нічого не змінено."
   Goto tx_prepare_failed
-tx_wsh_unavailable:
-  StrCpy $gFatalMessage "Не вдалося запустити Windows Script Host (cscript.exe) у фоновому режимі. Наявне встановлення та ярлик не змінено. Увімкніть Windows Script Host або відновіть cscript.exe й повторіть спробу."
-  Goto tx_prepare_failed
-tx_shortcut_verify_failed:
-  StrCpy $gFatalMessage "Windows Script Host не зміг оновити або перевірити властивості ярлика. Наявне встановлення та ярлик не змінено."
+tx_shortcut_prepare_failed:
+  StrCpy $gFatalMessage "Не вдалося підготувати ярлик у меню «Пуск». Нічого не змінено."
   Goto tx_prepare_failed
 tx_replace_failed:
   StrCpy $gFatalMessage "Не вдалося замінити файл $gName (Win32 error $gWinError). Виконано відкат."
   Goto tx_fail
-tx_registration_failed:
+tx_shortcut_failed:
   StrCpy $gFatalMessage "Не вдалося створити ярлик у меню «Пуск». Виконано відкат."
   Goto tx_fail
 tx_commit_failed:
@@ -2006,32 +1597,45 @@ Function un.DeletePayloadOne
   StrCpy $gTxOk 0
 FunctionEnd
 
+; Reads the Run value "UaSwitch". gRegState: 0 = nothing that could be ours (absent,
+; or not a string of at most 1022 characters, or malformed), 1 = gRunCandidate holds
+; the command without its surrounding quotes, 2 = unknown (read failed).
+Function un.ReadRunValue
+  StrCpy $gRunCandidate ""
+  StrCpy $gRegPath "${RUN_KEY}"
+  StrCpy $gRegName "UaSwitch"
+  Call un.RegValueState
+  StrCmp $gRegState 1 0 run_value_done
+  StrCmp $gRegType 1 run_value_string
+  StrCmp $gRegType 2 run_value_string
+  Goto run_value_foreign
+run_value_string:
+  IntCmp $gRegValueSize 2046 run_value_read run_value_read run_value_foreign
+run_value_read:
+  Call un.ReadRegRaw
+  StrCmp $gRegState 1 0 run_value_done
+  StrCmp $gRunEmbeddedNul 1 run_value_foreign
+  StrCpy $gRunCandidate $gRegData
+  StrCpy $0 $gRunCandidate 1
+  StrCmp $0 '"' 0 run_value_done
+  StrCpy $gRunCandidate $gRunCandidate "" 1
+  StrCpy $0 $gRunCandidate 1 -1
+  StrCmp $0 '"' 0 run_value_done
+  StrCpy $gRunCandidate $gRunCandidate -1
+  Return
+run_value_foreign:
+  StrCpy $gRegState 0
+run_value_done:
+FunctionEnd
+
 ; Assumes locks are held and no installed instance is running.
 Function un.RemoveInstallation
   StrCpy $gTxOk 0
 
   ; Inspect Run before deleting any payload. A denied or unsupported read is
   ; UNKNOWN, so the registered install remains intact and retryable.
-  StrCpy $gRegPath "${RUN_KEY}"
-  StrCpy $gRegName "UaSwitch"
-  Call un.RegValueState
+  Call un.ReadRunValue
   StrCmp $gRegState 2 un_run_unknown
-  StrCmp $gRegState 1 un_run_read
-  Goto un_run_checked
-un_run_read:
-  StrCmp $gRegType 1 un_run_size_check
-  StrCmp $gRegType 2 un_run_size_check
-  Goto un_run_checked
-un_run_size_check:
-  ; A long string is foreign for startup ownership and must not block removal.
-  IntCmp $gRegValueSize 2046 un_run_raw un_run_raw un_run_checked
-un_run_raw:
-  Call un.ReadRegRaw
-  StrCmp $gRegState 1 un_run_store
-  Goto un_run_unknown
-un_run_store:
-  StrCmp $gRunEmbeddedNul 1 un_run_checked
-un_run_checked:
 
   ; Payload files (not Uninstall.exe). Any failure keeps the registration.
   StrCpy $gTxOk 1
@@ -2048,41 +1652,17 @@ un_run_checked:
   Return
 un_payload_removed:
 
-  ; Remove the Run value only when it still exactly identifies this install.
-  StrCpy $gRegPath "${RUN_KEY}"
-  StrCpy $gRegName "UaSwitch"
-  Call un.RegValueState
+  ; Remove the Run value only when it still exactly identifies this install
+  ; (StrCmp is case-insensitive). A foreign value is left untouched.
+  Call un.ReadRunValue
   StrCmp $gRegState 2 un_run_delete_failed
-  StrCmp $gRegState 1 un_run_delete_read
-  Goto run_done
-un_run_delete_read:
-  StrCmp $gRegType 1 un_run_delete_size
-  StrCmp $gRegType 2 un_run_delete_size
-  Goto run_done
-un_run_delete_size:
-  IntCmp $gRegValueSize 2046 un_run_delete_raw un_run_delete_raw run_done
-un_run_delete_raw:
-  Call un.ReadRegRaw
-  StrCmp $gRegState 1 0 un_run_delete_failed
-  StrCmp $gRunEmbeddedNul 1 run_done
-  StrCpy $gRunCandidate $gRegData
-  StrCpy $0 $gRunCandidate 1
-  StrCmp $0 '"' 0 run_compare
-  StrCpy $gRunCandidate $gRunCandidate "" 1
-  StrCpy $0 $gRunCandidate 1 -1
-  StrCmp $0 '"' 0 run_compare
-  StrCpy $gRunCandidate $gRunCandidate -1
-run_compare:
-  System::Call 'kernel32::lstrcmpiW(w "$gRunCandidate", w "$INSTDIR\${APP_EXE}") i .r0'
-  StrCmp $0 0 run_match run_done
-run_match:
+  StrCmp $gRegState 1 0 un_run_cleanup_done
+  StrCmp $gRunCandidate "$INSTDIR\${APP_EXE}" 0 un_run_cleanup_done
   ClearErrors
   DeleteRegValue HKCU "${RUN_KEY}" "UaSwitch"
   IfErrors un_run_delete_failed
   Call un.RegValueState
-  StrCmp $gRegState 0 run_done un_run_delete_failed
-run_done:
-  Goto un_run_cleanup_done
+  StrCmp $gRegState 0 un_run_cleanup_done un_run_delete_failed
 un_run_unknown:
   StrCpy $gTxOk 0
   StrCpy $gFatalMessage "Не вдалося перевірити значення автозапуску. Реєстрацію збережено; повторіть видалення."
@@ -2157,7 +1737,7 @@ ShowUnInstDetails show
 VIProductVersion "${APP_FILE_VERSION}"
 VIAddVersionKey /LANG=1058 "ProductName" "UaSwitch"
 VIAddVersionKey /LANG=1058 "ProductVersion" "${APP_VERSION}"
-VIAddVersionKey /LANG=1058 "FileVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=1058 "FileVersion" "${APP_FILE_VERSION}"
 VIAddVersionKey /LANG=1058 "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=1058 "FileDescription" "Інсталятор UaSwitch"
 VIAddVersionKey /LANG=1058 "LegalCopyright" "© 2026 ${APP_PUBLISHER}. MIT License"
@@ -2200,6 +1780,24 @@ launch_installed_app_failed:
   MessageBox MB_OK|MB_ICONEXCLAMATION "UaSwitch встановлено, але програму не вдалося запустити. Запустіть її через меню «Пуск»." /SD IDOK
 FunctionEnd
 
+; Another registered location is never overwritten, and a registration that cannot
+; be read is unknown, not absent. gTxOk 1 = safe to continue; otherwise gFatalMessage.
+Function CheckRegisteredLocation
+  StrCpy $gTxOk 0
+  Call ReadInstallLocation
+  StrCmp $gRegState 2 registered_unknown
+  StrCmp $gRegState 1 0 registered_ok
+  StrCmp $gRegData $INSTDIR registered_ok
+  IfFileExists "$gRegData\${APP_EXE}" 0 registered_ok
+  StrCpy $gFatalMessage "Знайдено інсталяцію UaSwitch в іншій теці: $gRegData. Спочатку видаліть її штатним деінсталятором (Параметри Windows → Програми)."
+  Return
+registered_unknown:
+  StrCpy $gFatalMessage "Не вдалося перевірити реєстрацію попередньої інсталяції. Інсталяцію зупинено."
+  Return
+registered_ok:
+  StrCpy $gTxOk 1
+FunctionEnd
+
 Function .onInit
   SetShellVarContext current
 !ifdef TEST_HOOKS
@@ -2208,25 +1806,17 @@ Function .onInit
   ${GetOptions} $0 "--test-fail=" $gTestFail
 !endif
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\UaSwitch"
-  Call ReadInstallLocation
-  StrCmp $gRegState 2 init_registry_unknown
-  StrCmp $gRegState 1 0 init_done_location
-  StrCmp $gRegData $INSTDIR init_done_location
-  StrCpy $0 $gRegData
-  IfFileExists "$0\${APP_EXE}" 0 stale_install
-  IfSilent silent_wrong_install
-  MessageBox MB_OK|MB_ICONSTOP "Знайдено інсталяцію в іншій теці: $0. Видаліть її спочатку через Windows Apps & Features." /SD IDOK
-silent_wrong_install:
+  Call CheckRegisteredLocation
+  StrCmp $gTxOk 1 init_location_ok
   SetErrorLevel 1
+  IfSilent init_abort
+  MessageBox MB_OK|MB_ICONSTOP "$gFatalMessage" /SD IDOK
+init_abort:
   Abort
-stale_install:
-init_done_location:
+init_location_ok:
   IfSilent 0 +2
   Return
   MessageBox MB_YESNO|MB_ICONQUESTION "Встановити UaSwitch ${APP_VERSION} для поточного користувача? Налаштування й дані буде збережено." /SD IDYES IDYES init_install_confirmed
-  SetErrorLevel 1
-  Abort
-init_registry_unknown:
   SetErrorLevel 1
   Abort
 init_install_confirmed:
@@ -2285,29 +1875,15 @@ Section "UaSwitch" SEC_MAIN
   StrCpy $gFatalMessage "Не вдалося отримати mutex інсталятора або перевірити mutex UaSwitch. Інсталяцію зупинено."
   Call FailInstall
 
-  ; Another registered location is never overwritten.
-  Call ReadInstallLocation
-  StrCmp $gRegState 2 install_registry_unknown
-  StrCmp $gRegState 1 0 install_location_checked
-  StrCmp $gRegData $INSTDIR install_location_checked
-  StrCpy $0 $gRegData
-  IfFileExists "$0\${APP_EXE}" 0 install_location_checked
-  StrCpy $gFatalMessage "Знайдено інсталяцію UaSwitch в іншій теці. Спочатку видаліть її штатним деінсталятором."
+  ; Re-checked under the lock: the registration may have changed since .onInit.
+  Call CheckRegisteredLocation
+  StrCmp $gTxOk 1 +2
   Call FailInstall
-install_registry_unknown:
-  StrCpy $gFatalMessage "Не вдалося перевірити реєстрацію попередньої інсталяції. Інсталяцію зупинено."
-  Call FailInstall
-install_location_checked:
 
-
-  ; Unknown process state is never "not running".
-  Call CheckInstalledProcessStable
-  StrCmp $gProcState 0 process_clear
-  StrCmp $gProcState 1 app_running
-  StrCpy $gFatalMessage "Не вдалося достовірно перевірити процеси UaSwitch. Інсталяцію зупинено."
-  Call FailInstall
-app_running:
-  StrCpy $gFatalMessage "Працює саме встановлена копія UaSwitch. Закрийте її та повторіть інсталяцію. Portable-копії в інших теках не блокують оновлення."
+  ; A failed exclusive open is never treated as proof the image is unused.
+  Call CheckInstalledImage
+  StrCmp $gImageState 0 process_clear
+  StrCpy $gFatalMessage "${MSG_IMAGE_BUSY} Нічого не змінено."
   Call FailInstall
 process_clear:
 
@@ -2326,13 +1902,9 @@ Section "Uninstall"
   StrCpy $gFatalMessage "Не вдалося отримати mutex інсталятора або перевірити mutex UaSwitch."
   Call un.FailUninstall
 
-  Call un.CheckInstalledProcessStable
-  StrCmp $gProcState 0 uninstall_process_clear
-  StrCmp $gProcState 1 uninstall_app_running
-  StrCpy $gFatalMessage "Не вдалося достовірно перевірити процеси UaSwitch. Жоден файл не видалено."
-  Call un.FailUninstall
-uninstall_app_running:
-  StrCpy $gFatalMessage "Встановлений UaSwitch ще працює. Закрийте його та повторіть видалення."
+  Call un.CheckInstalledImage
+  StrCmp $gImageState 0 uninstall_process_clear
+  StrCpy $gFatalMessage "${MSG_IMAGE_BUSY} Жоден файл не видалено."
   Call un.FailUninstall
 uninstall_process_clear:
 
