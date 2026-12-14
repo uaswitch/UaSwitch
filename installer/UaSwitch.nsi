@@ -1858,7 +1858,7 @@ Function FailInstall
   IfSilent install_fail_done
   MessageBox MB_OK|MB_ICONSTOP "$gFatalMessage" /SD IDOK
 install_fail_done:
-  Abort
+  Quit
 FunctionEnd
 Function un.FailUninstall
   Call un.ReleaseLocks
@@ -1866,7 +1866,7 @@ Function un.FailUninstall
   IfSilent uninstall_fail_done
   MessageBox MB_OK|MB_ICONSTOP "$gFatalMessage" /SD IDOK
 uninstall_fail_done:
-  Abort
+  Quit
 FunctionEnd
 
 Section "UaSwitch" SEC_MAIN
