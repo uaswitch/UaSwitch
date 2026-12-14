@@ -281,6 +281,38 @@ internal sealed class Settings
     private static string ShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "UaSwitch.lnk");
 
+    // Narrow seams for startup refresh/migration tests. Normal builds use HKCU and real files.
+    internal sealed class RawRunValue
+    {
+        public bool Exists;
+        public RegistryValueKind Kind;
+        public object? Value;
+    }
+
+    internal interface IRunStore
+    {
+        RawRunValue Read();
+        void Write(string exe);
+    }
+
+    private sealed class RegistryRunStore : IRunStore
+    {
+        public RawRunValue Read()
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (k == null || !k.GetValueNames().Any(n => string.Equals(n, RunName, StringComparison.OrdinalIgnoreCase)))
+                return new RawRunValue();
+            return new RawRunValue { Exists = true, Kind = k.GetValueKind(RunName), Value = k.GetValue(RunName) };
+        }
+
+        public void Write(string exe) => SetRunKey(exe);
+    }
+
+    internal static IRunStore RunStore = new RegistryRunStore();
+    internal static Func<string> CurrentExe = () => Application.ExecutablePath;
+    internal static Func<string, FileAttributes> RunTargetAttributes = File.GetAttributes;
+    internal static Func<string, bool> RunDriveReady = IsDriveReady;
+
     public static bool Autostart
     {
         get => RunKeyExists() || File.Exists(ShortcutPath);
@@ -304,24 +336,78 @@ internal sealed class Settings
         Application.ExecutablePath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Запис автозапуску пам'ятає шлях до exe. Якщо програму перенесли або розпакували нову версію в іншу папку,
-    /// він веде в нікуди, а галочка все одно «увімкнена». Тому при кожному запуску спрямовуємо його на поточний файл.
+    /// Оновлює шлях лише після підтвердженої відсутності старого EXE. Наявний шлях іншої копії не перехоплюємо.
     /// </summary>
     public static void RefreshAutostart()
     {
         try
         {
-            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-            if (k?.GetValue(RunName) is not string cmd) return;
-            string target = cmd.Trim().Trim('"');
-            string self = Application.ExecutablePath;
+            var raw = RunStore.Read();
+            if (!raw.Exists || raw.Kind != RegistryValueKind.String || !TryGetRunTarget(raw.Value as string, out var target)) return;
+            string exe = CurrentExe();
             Log.Write($"Автозапуск: реєстр веде на «{target}»");
-            if (string.Equals(target, self, StringComparison.OrdinalIgnoreCase)) return;
-            if (RunningFromTemp && File.Exists(target)) return; // робоча копія є — не псуємо запис тимчасовою
-            SetRunKey(self);
-            Log.Write($"Автозапуск: оновлено на «{self}»");
+            if (PathsEqual(target, exe) || !IsRunTargetDefinitelyMissing(target)) return;
+            RunStore.Write(exe);
+            Log.Write($"Автозапуск: оновлено на «{exe}»");
         }
         catch (Exception e) { Log.Write("Оновлення автозапуску: " + e.Message); }
+    }
+
+    private static bool TryGetRunTarget(string? command, out string target)
+    {
+        target = "";
+        if (string.IsNullOrWhiteSpace(command)) return false;
+        string value = command!.Trim();
+        if (value[0] == '"')
+        {
+            int end = value.IndexOf('"', 1);
+            if (end < 2 || value.Substring(end + 1).Trim().Length != 0) return false;
+            target = value.Substring(1, end - 1);
+        }
+        else
+        {
+            // Unquoted values with whitespace are ambiguous: they may contain arguments.
+            if (value.Any(char.IsWhiteSpace)) return false;
+            target = value;
+        }
+        return IsFullyQualified(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRunTargetDefinitelyMissing(string path)
+    {
+        // An unavailable UNC path may be a temporary network outage, so never claim it here.
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        try { if (!RunDriveReady(path)) return false; }
+        catch { return false; }
+        try
+        {
+            RunTargetAttributes(path);
+            return false;
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (DirectoryNotFoundException) { return true; }
+        catch { return false; }
+    }
+
+    private static bool IsDriveReady(string path)
+    {
+        string root = Path.GetPathRoot(path) ?? "";
+        if (root.Length >= 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/'))
+        {
+            try { return new DriveInfo(root).IsReady; }
+            catch { return false; }
+        }
+        return root.Length != 0;
+    }
+
+    private static bool IsFullyQualified(string path) =>
+        (path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
+        path.StartsWith(@"\\", StringComparison.Ordinal);
+
+    private static bool PathsEqual(string left, string right)
+    {
+        try { left = Path.GetFullPath(left); right = Path.GetFullPath(right); } catch { }
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

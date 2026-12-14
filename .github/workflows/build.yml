@@ -32,6 +32,9 @@ jobs:
       - name: Збірка
         run: bash src/build.sh
 
+      - name: Autostart regression tests
+        run: bash tests/autostart/run.sh
+
       - name: Пакування
         run: bash src/package.sh
 

@@ -6,9 +6,13 @@ internal static class Log
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UaSwitch");
     public static string FilePath => Path.Combine(Dir, "uaswitch.log");
     private static readonly object Sync = new();
+    /// <summary>Тестовий шов: якщо задано, записи йдуть сюди й не торкаються %APPDATA%.</summary>
+    internal static Action<string>? Sink = null;
 
     public static void Write(string msg)
     {
+        var sink = Sink;
+        if (sink != null) { sink(msg); return; }
         try
         {
             lock (Sync)
