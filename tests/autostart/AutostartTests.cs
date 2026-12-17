@@ -49,6 +49,7 @@ internal static class Tests
             if (run.ExistingFiles.Contains(path)) return FileAttributes.Normal;
             throw new FileNotFoundException("fake file missing", path);
         };
+        Settings.RunTargetVersion = path => path == Self ? ("UaSwitch", "2.0.0.0") : ("Other", "1.0.0.0");
         LogLines.Clear();
         Log.Sink = line => LogLines.Add(line);
         return run;
@@ -80,6 +81,51 @@ internal static class Tests
                 var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
                 Settings.RefreshAutostart();
                 Check(run.Writes == 0 && (string)run.Raw.Value! == "\"" + Portable + "\"", "existing portable path preserved");
+            }),
+            ("older UaSwitch EXE: Run is updated to current version", () =>
+            {
+                var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RunTargetVersion = path => path == Self ? ("UaSwitch", "2.0.0.0") : ("UaSwitch", "1.9.9.9");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 1 && run.WrittenExe == Self, "older UaSwitch replaced");
+            }),
+            ("same UaSwitch version: existing Run is preserved", () =>
+            {
+                var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RunTargetVersion = _ => ("UaSwitch", "2.0.0.0");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 0, "same version preserved");
+            }),
+            ("newer UaSwitch version: existing Run is preserved", () =>
+            {
+                var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RunTargetVersion = path => path == Self ? ("UaSwitch", "2.0.0.0") : ("UaSwitch", "2.0.0.1");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 0, "newer version preserved");
+            }),
+            ("unknown version: existing Run is preserved", () =>
+            {
+                var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RunTargetVersion = _ => ("UaSwitch", "not-a-version");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 0, "unparseable version preserved");
+            }),
+            ("third-party EXE: existing Run is preserved", () =>
+            {
+                var run = Fresh(); run.ExistingFiles.Add(Portable); run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RunTargetVersion = path => path == Self ? ("UaSwitch", "2.0.0.0") : ("OtherApp", "1.0.0.0");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 0, "third-party path preserved");
+            }),
+            ("temporary current EXE: Run is never set to temp path", () =>
+            {
+                var run = Fresh();
+                string tempExe = Path.Combine(Path.GetTempPath(), "UaSwitch.exe");
+                Settings.CurrentExe = () => tempExe;
+                Settings.RunTargetVersion = _ => ("UaSwitch", "2.0.0.0");
+                run.Set(RegistryValueKind.String, "\"" + Portable + "\"");
+                Settings.RefreshAutostart();
+                Check(run.Writes == 0, "temporary executable not written");
             }),
             ("missing old EXE: Run is refreshed to current EXE", () =>
             {

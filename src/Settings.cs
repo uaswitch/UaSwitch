@@ -312,6 +312,11 @@ internal sealed class Settings
     internal static Func<string> CurrentExe = () => Application.ExecutablePath;
     internal static Func<string, FileAttributes> RunTargetAttributes = File.GetAttributes;
     internal static Func<string, bool> RunDriveReady = IsDriveReady;
+    internal static Func<string, (string? ProductName, string? FileVersion)> RunTargetVersion = path =>
+    {
+        var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+        return (info.ProductName, info.FileVersion);
+    };
 
     public static bool Autostart
     {
@@ -333,10 +338,10 @@ internal sealed class Settings
 
     /// <summary>Програму запущено з тимчасової папки (прямо з архіву) — після закриття архіву файлу вже не буде.</summary>
     public static bool RunningFromTemp =>
-        Application.ExecutablePath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
+        CurrentExe().StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Оновлює шлях лише після підтвердженої відсутності старого EXE. Наявний шлях іншої копії не перехоплюємо.
+    /// Відновлює відсутній шлях або оновлює застарілу копію UaSwitch. Інші та невизначені копії не перехоплюємо.
     /// </summary>
     public static void RefreshAutostart()
     {
@@ -346,11 +351,31 @@ internal sealed class Settings
             if (!raw.Exists || raw.Kind != RegistryValueKind.String || !TryGetRunTarget(raw.Value as string, out var target)) return;
             string exe = CurrentExe();
             Log.Write($"Автозапуск: реєстр веде на «{target}»");
-            if (PathsEqual(target, exe) || !IsRunTargetDefinitelyMissing(target)) return;
+            if (RunningFromTemp || PathsEqual(target, exe)) return;
+            if (IsRunTargetDefinitelyMissing(target))
+            {
+                RunStore.Write(exe);
+                Log.Write($"Автозапуск: оновлено на «{exe}»");
+                return;
+            }
+            if (!TryGetUaSwitchVersion(target, out var previous) ||
+                !TryGetUaSwitchVersion(exe, out var current) || previous >= current) return;
             RunStore.Write(exe);
             Log.Write($"Автозапуск: оновлено на «{exe}»");
         }
         catch (Exception e) { Log.Write("Оновлення автозапуску: " + e.Message); }
+    }
+
+    private static bool TryGetUaSwitchVersion(string path, out Version version)
+    {
+        version = new Version(0, 0);
+        try
+        {
+            var metadata = RunTargetVersion(path);
+            return string.Equals(metadata.ProductName, "UaSwitch", StringComparison.Ordinal) &&
+                Version.TryParse(metadata.FileVersion, out version);
+        }
+        catch { return false; }
     }
 
     private static bool TryGetRunTarget(string? command, out string target)
