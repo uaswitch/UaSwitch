@@ -71,14 +71,13 @@ internal sealed class SettingsForm : Form
         _apostrophe = Check(general, "Ставити апостроф  (мясо → м'ясо, обєкт → об'єкт)", _s.FixApostrophe);
         _g = Check(general, "Ставити ґ  (гудзик → ґудзик, агрус → аґрус)", _s.FixG);
         _passwords = Check(general, "Не виправляти в полях паролів  (і слова з цифрами: Qwe12rty)", _s.SkipPasswords);
+        _bsUndo = Check(general, "Backspace одразу після виправлення скасовує його  (або Pause, двічі Shift чи Ctrl)", _s.BackspaceUndo);
+        _undoExc = Check(general, "Скасоване слово більше не виправляти  (додавати у винятки)", _s.UndoAddsException);
         _sound = Check(general, "Тихий звук при виправленні", _s.Sound);
         _flash = Check(general, "Підсвічувати іконку при виправленні", _s.Flash);
         _updates = Check(general, "Повідомляти про нові версії  (раз на добу перевіряє GitHub)", _s.CheckUpdates);
         _autostart = Check(general, "Запускати разом з Windows", SafeAutostart());
         AddLink(general, "Відкрити журнал роботи", () => OpenNotepad(Log.FilePath));
-        _bsUndo = Check(general, "Backspace одразу після виправлення скасовує його", _s.BackspaceUndo);
-        _undoExc = Check(general, "Скасоване слово більше не виправляти (додавати у винятки)", _s.UndoAddsException);
-        AddLabel(general, "\nСкасувати виправлення можна й гарячою клавішею (Pause, двічі Shift чи Ctrl) —\nтоді Backspace лишається звичайним.");
 
         // ---- Гарячі клавіші ----
         var keys = Page("Гарячі клавіші");
@@ -198,7 +197,7 @@ internal sealed class SettingsForm : Form
         var extra = Page("Додатково");
         _manual = Check(extra, "Не перекладати перше слово після ручного перемикання мови", _s.RespectManual);
         _games = Check(extra, "Пауза в іграх та програмах на весь екран (UaSwitch повністю відключається)", _s.PauseInGames);
-        _sticky = Check(extra, "Не показувати вікно «Залипання клавіш» після подвійних Shift  (системний параметр — лише поки працює UaSwitch)", _s.NoStickyPrompt);
+        _sticky = Check(extra, "Не показувати вікно «Залипання клавіш» після подвійних Shift  (поки працює UaSwitch)", _s.NoStickyPrompt);
         AddLabel(extra, "\nЯкщо в системі є ще російська (чи білоруська) розкладка:");
         _cyrEn = Check(extra, "Англійське слово, набране нею, виправляти  (руддщ → hello)", _s.FixOtherCyrillic);
         _cyrUa = Check(extra, "Українське слово, набране нею, виправляти  (привыт → привіт) — бета", _s.FixUaInRu);
