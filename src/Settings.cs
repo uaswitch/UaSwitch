@@ -40,6 +40,10 @@ internal sealed class Settings
     public bool WelcomeShown { get; set; }
     /// <summary>Не виправляти нічого в полях паролів і в «словах» з цифрами чи символами.</summary>
     public bool SkipPasswords { get; set; } = true;
+    /// <summary>Backspace одразу після автовиправлення скасовує його (інакше Backspace — звичайний, скасувати можна гарячою клавішею).</summary>
+    public bool BackspaceUndo { get; set; } = true;
+    /// <summary>Скасоване виправлення додає слово у винятки.</summary>
+    public bool UndoAddsException { get; set; } = true;
     /// <summary>Раз на добу перевіряти на GitHub, чи вийшла нова версія. За замовчуванням вимкнено.</summary>
     public bool CheckUpdates { get; set; }
     public string SkippedVersion { get; set; } = "";
@@ -155,6 +159,8 @@ internal sealed class Settings
                     case nameof(Theme): s.Theme = raw; break;
                     case nameof(WelcomeShown): s.WelcomeShown = val; break;
                     case nameof(SkipPasswords): s.SkipPasswords = val; break;
+                    case nameof(BackspaceUndo): s.BackspaceUndo = val; break;
+                    case nameof(UndoAddsException): s.UndoAddsException = val; break;
                     case nameof(CheckUpdates): s.CheckUpdates = val; break;
                     case nameof(SkippedVersion): s.SkippedVersion = raw; break;
                     case nameof(LastUpdateCheck): s.LastUpdateCheck = raw; break;
@@ -212,6 +218,8 @@ internal sealed class Settings
                 $"{nameof(Theme)}={Theme}",
                 $"{nameof(WelcomeShown)}={WelcomeShown.ToString().ToLower()}",
                 $"{nameof(SkipPasswords)}={SkipPasswords.ToString().ToLower()}",
+                $"{nameof(BackspaceUndo)}={BackspaceUndo.ToString().ToLower()}",
+                $"{nameof(UndoAddsException)}={UndoAddsException.ToString().ToLower()}",
                 $"{nameof(CheckUpdates)}={CheckUpdates.ToString().ToLower()}",
                 $"{nameof(SkippedVersion)}={SkippedVersion}",
                 $"{nameof(LastUpdateCheck)}={LastUpdateCheck}",
@@ -281,6 +289,43 @@ internal sealed class Settings
     private static string ShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "UaSwitch.lnk");
 
+    // Narrow seams for startup refresh/migration tests. Normal builds use HKCU and real files.
+    internal sealed class RawRunValue
+    {
+        public bool Exists;
+        public RegistryValueKind Kind;
+        public object? Value;
+    }
+
+    internal interface IRunStore
+    {
+        RawRunValue Read();
+        void Write(string exe);
+    }
+
+    private sealed class RegistryRunStore : IRunStore
+    {
+        public RawRunValue Read()
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (k == null || !k.GetValueNames().Any(n => string.Equals(n, RunName, StringComparison.OrdinalIgnoreCase)))
+                return new RawRunValue();
+            return new RawRunValue { Exists = true, Kind = k.GetValueKind(RunName), Value = k.GetValue(RunName) };
+        }
+
+        public void Write(string exe) => SetRunKey(exe);
+    }
+
+    internal static IRunStore RunStore = new RegistryRunStore();
+    internal static Func<string> CurrentExe = () => Application.ExecutablePath;
+    internal static Func<string, FileAttributes> RunTargetAttributes = File.GetAttributes;
+    internal static Func<string, bool> RunDriveReady = IsDriveReady;
+    internal static Func<string, (string? ProductName, string? FileVersion)> RunTargetVersion = path =>
+    {
+        var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+        return (info.ProductName, info.FileVersion);
+    };
+
     public static bool Autostart
     {
         get => RunKeyExists() || File.Exists(ShortcutPath);
@@ -301,27 +346,101 @@ internal sealed class Settings
 
     /// <summary>Програму запущено з тимчасової папки (прямо з архіву) — після закриття архіву файлу вже не буде.</summary>
     public static bool RunningFromTemp =>
-        Application.ExecutablePath.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
+        CurrentExe().StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Запис автозапуску пам'ятає шлях до exe. Якщо програму перенесли або розпакували нову версію в іншу папку,
-    /// він веде в нікуди, а галочка все одно «увімкнена». Тому при кожному запуску спрямовуємо його на поточний файл.
+    /// Відновлює відсутній шлях або оновлює застарілу копію UaSwitch. Інші та невизначені копії не перехоплюємо.
     /// </summary>
     public static void RefreshAutostart()
     {
         try
         {
-            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-            if (k?.GetValue(RunName) is not string cmd) return;
-            string target = cmd.Trim().Trim('"');
-            string self = Application.ExecutablePath;
+            var raw = RunStore.Read();
+            if (!raw.Exists || raw.Kind != RegistryValueKind.String || !TryGetRunTarget(raw.Value as string, out var target)) return;
+            string exe = CurrentExe();
             Log.Write($"Автозапуск: реєстр веде на «{target}»");
-            if (string.Equals(target, self, StringComparison.OrdinalIgnoreCase)) return;
-            if (RunningFromTemp && File.Exists(target)) return; // робоча копія є — не псуємо запис тимчасовою
-            SetRunKey(self);
-            Log.Write($"Автозапуск: оновлено на «{self}»");
+            if (RunningFromTemp || PathsEqual(target, exe)) return;
+            if (IsRunTargetDefinitelyMissing(target))
+            {
+                RunStore.Write(exe);
+                Log.Write($"Автозапуск: оновлено на «{exe}»");
+                return;
+            }
+            if (!TryGetUaSwitchVersion(target, out var previous) ||
+                !TryGetUaSwitchVersion(exe, out var current) || previous >= current) return;
+            RunStore.Write(exe);
+            Log.Write($"Автозапуск: оновлено на «{exe}»");
         }
         catch (Exception e) { Log.Write("Оновлення автозапуску: " + e.Message); }
+    }
+
+    private static bool TryGetUaSwitchVersion(string path, out Version version)
+    {
+        version = new Version(0, 0);
+        try
+        {
+            var metadata = RunTargetVersion(path);
+            return string.Equals(metadata.ProductName, "UaSwitch", StringComparison.Ordinal) &&
+                Version.TryParse(metadata.FileVersion, out version);
+        }
+        catch { return false; }
+    }
+
+    private static bool TryGetRunTarget(string? command, out string target)
+    {
+        target = "";
+        if (string.IsNullOrWhiteSpace(command)) return false;
+        string value = command!.Trim();
+        if (value[0] == '"')
+        {
+            int end = value.IndexOf('"', 1);
+            if (end < 2 || value.Substring(end + 1).Trim().Length != 0) return false;
+            target = value.Substring(1, end - 1);
+        }
+        else
+        {
+            // Unquoted values with whitespace are ambiguous: they may contain arguments.
+            if (value.Any(char.IsWhiteSpace)) return false;
+            target = value;
+        }
+        return IsFullyQualified(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRunTargetDefinitelyMissing(string path)
+    {
+        // An unavailable UNC path may be a temporary network outage, so never claim it here.
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        try { if (!RunDriveReady(path)) return false; }
+        catch { return false; }
+        try
+        {
+            RunTargetAttributes(path);
+            return false;
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (DirectoryNotFoundException) { return true; }
+        catch { return false; }
+    }
+
+    private static bool IsDriveReady(string path)
+    {
+        string root = Path.GetPathRoot(path) ?? "";
+        if (root.Length >= 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/'))
+        {
+            try { return new DriveInfo(root).IsReady; }
+            catch { return false; }
+        }
+        return root.Length != 0;
+    }
+
+    private static bool IsFullyQualified(string path) =>
+        (path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
+        path.StartsWith(@"\\", StringComparison.Ordinal);
+
+    private static bool PathsEqual(string left, string right)
+    {
+        try { left = Path.GetFullPath(left); right = Path.GetFullPath(right); } catch { }
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

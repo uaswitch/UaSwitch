@@ -14,7 +14,7 @@ internal sealed class SettingsForm : Form
     private readonly Stats? _stats;
     private readonly TextBox _sandboxInput = new();
     private readonly Label _sandboxResult = new(), _sandboxReason = new();
-    private readonly CheckBox _enabled, _auto, _early, _comma, _space, _caps, _twoCaps, _sentence, _apostrophe, _g, _cyrEn, _cyrUa, _passwords, _sound, _flash, _updates, _autostart, _pause, _dShift, _dCtrl, _capsSwitch, _translit, _amount, _case, _replaceOn,
+    private readonly CheckBox _enabled, _auto, _early, _comma, _space, _caps, _twoCaps, _sentence, _apostrophe, _g, _cyrEn, _cyrUa, _passwords, _bsUndo, _undoExc, _sound, _flash, _updates, _autostart, _pause, _dShift, _dCtrl, _capsSwitch, _translit, _amount, _case, _replaceOn,
         _indBig, _indNum, _indFull, _manual, _games, _sticky;
     private readonly AutoReplace _replace;
     private readonly ListView _replaceList = new();
@@ -76,7 +76,9 @@ internal sealed class SettingsForm : Form
         _updates = Check(general, "Повідомляти про нові версії  (раз на добу перевіряє GitHub)", _s.CheckUpdates);
         _autostart = Check(general, "Запускати разом з Windows", SafeAutostart());
         AddLink(general, "Відкрити журнал роботи", () => OpenNotepad(Log.FilePath));
-        AddLabel(general, "\nПорада: Backspace одразу після автовиправлення скасовує його\nі додає слово у винятки.");
+        _bsUndo = Check(general, "Backspace одразу після виправлення скасовує його", _s.BackspaceUndo);
+        _undoExc = Check(general, "Скасоване слово більше не виправляти (додавати у винятки)", _s.UndoAddsException);
+        AddLabel(general, "\nСкасувати виправлення можна й гарячою клавішею (Pause, двічі Shift чи Ctrl) —\nтоді Backspace лишається звичайним.");
 
         // ---- Гарячі клавіші ----
         var keys = Page("Гарячі клавіші");
@@ -250,7 +252,7 @@ internal sealed class SettingsForm : Form
         Controls.Add(bottom);
 
         // Автозбереження: кожна галочка зберігається й застосовується одразу
-        foreach (var c in new[] { _enabled, _auto, _early, _comma, _space, _caps, _twoCaps, _sentence, _apostrophe, _g, _cyrEn, _cyrUa, _passwords, _sound, _flash, _updates,
+        foreach (var c in new[] { _enabled, _auto, _early, _comma, _space, _caps, _twoCaps, _sentence, _apostrophe, _g, _cyrEn, _cyrUa, _passwords, _bsUndo, _undoExc, _sound, _flash, _updates,
                                   _pause, _dShift, _dCtrl, _capsSwitch, _translit, _amount, _case, _replaceOn,
                                   _indBig, _indNum, _indFull, _manual, _games, _sticky })
             c.CheckedChanged += (_, _) => Save();
@@ -293,6 +295,8 @@ internal sealed class SettingsForm : Form
         _s.FixUaInRu = _cyrUa.Checked;
         _s.CheckUpdates = _updates.Checked;
         _s.SkipPasswords = _passwords.Checked;
+        _s.BackspaceUndo = _bsUndo.Checked;
+        _s.UndoAddsException = _undoExc.Checked;
         _s.Sound = _sound.Checked;
         _s.Flash = _flash.Checked;
         _s.PauseHotkeys = _pause.Checked;
