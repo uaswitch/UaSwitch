@@ -377,6 +377,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _monitor.Enabled = _settings.Enabled;
         _monitor.PauseHotkeys = _settings.PauseHotkeys;
+        _monitor.BackspaceUndo = _settings.BackspaceUndo;
         _monitor.PauseKey = _settings.PauseKey;
         _monitor.DoubleShift = _settings.DoubleShift;
         _monitor.DoubleCtrl = _settings.DoubleCtrl;

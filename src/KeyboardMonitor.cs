@@ -71,6 +71,8 @@ internal sealed class KeyboardMonitor : IDisposable
 
     public volatile bool Enabled = true;
     public volatile bool PauseHotkeys = true;
+    /// <summary>Backspace одразу після автовиправлення скасовує його.</summary>
+    public volatile bool BackspaceUndo = true;
     public volatile int PauseKey = (int)VK_PAUSE;
     /// <summary>Вікно налаштувань чекає натискання клавіші для призначення — хук нічого не поглинає.</summary>
     public volatile bool HotkeyCapture;
@@ -405,7 +407,7 @@ internal sealed class KeyboardMonitor : IDisposable
             if (vk == VK_BACK)
             {
                 // Backspace одразу після автовиправлення — скасувати його
-                if ((Word.AutoConverted || Word.CommaInserted) && Word.ArmedVersion == Word.Version)
+                if (BackspaceUndo && (Word.AutoConverted || Word.CommaInserted) && Word.ArmedVersion == Word.Version)
                 {
                     Word.ArmedVersion = -1;
                     Post(UndoRequested);
