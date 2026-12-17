@@ -152,7 +152,7 @@ internal sealed class Converter
         ApplyCaseFix(w.Keys, w.AutoCase); // та сама операція повертає регістр назад
         Toggle(w, fg, w.PrevConverted, w.AutoLayout, w.AutoFrom != IntPtr.Zero ? w.AutoFrom : null);
         w.AutoFrom = IntPtr.Zero;
-        if (w.AutoOriginal != null)
+        if (w.AutoOriginal != null && _settings.UndoAddsException)
         {
             _exceptions.Add(w.AutoOriginal); // запам'ятовуємо: це слово більше не виправляти
             Log.Write("Скасовано автовиправлення, слово додано у винятки");
