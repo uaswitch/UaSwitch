@@ -131,7 +131,9 @@ internal static class PasswordGuard
             if (el.GetCurrentPropertyValue(UIA_IsPasswordPropertyId, out var v) == 0 && v is bool b && b) return true;
             // «Показати пароль» робить поле звичайним текстовим, але його назва лишається: «Введіть пароль», id="password"
             foreach (int prop in new[] { UIA_NamePropertyId, UIA_AutomationIdPropertyId, UIA_HelpTextPropertyId })
-                if (el.GetCurrentPropertyValue(prop, out var t) == 0 && t is string str && PasswordLabel.IsMatch(str))
+                // Редактори (Scintilla у Notepad++) віддають у Name весь документ: слово "пароль" у тексті - не підпис поля
+                if (el.GetCurrentPropertyValue(prop, out var t) == 0 && t is string str && str.Length <= 100 && str.IndexOf('\n') < 0
+                    && PasswordLabel.IsMatch(str))
                 {
                     _byLabel = true;
                     return true;
