@@ -40,6 +40,9 @@ a{color:var(--accent)}
 .btn{display:inline-flex;align-items:center;gap:10px;background:var(--yellow);color:#14181f;text-decoration:none;font-weight:700;padding:15px 26px;border-radius:12px;font-size:17px;box-shadow:0 8px 24px -8px rgba(0,0,0,.45);transition:transform .15s}
 .btn:hover{transform:translateY(-1px)}
 .btn svg{width:20px;height:20px}
+.btns{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.btn.alt{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.55);box-shadow:none;padding:13px 24px}
+.btn.alt:hover{border-color:#fff}
 .meta{font-size:14px;opacity:.85;margin-top:10px}
 .badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .badges span{font-size:13px;font-weight:600;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22)}
@@ -146,6 +149,9 @@ kbd{border:1px solid var(--line);border-bottom-width:2px}
 .cta{text-align:center;padding:72px 0 24px}
 .cta .btn{background:var(--accent);color:#fff}
 .cta .btn:hover{background:var(--accent-hover)}
+.cta .btns{justify-content:center}
+.cta .btn.alt{background:transparent;color:var(--accent);border-color:var(--accent)}
+.cta .btn.alt:hover{background:transparent;border-color:var(--accent-hover);color:var(--accent-hover)}
 footer{margin-top:40px;padding:24px 0 40px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;text-align:center}
 footer a{color:inherit}
 
@@ -170,14 +176,19 @@ footer a{color:inherit}
     <div>
       <div class="brand"><img src="icon.png" alt=""><span>UaSwitch</span></div>
       <h1>Набрали <em>ghbdsn</em>?<br>Програма зробить з цього «привіт».</h1>
-      <p>Мінімалістичний, але повноцінний перемикач розкладок для Windows. Один файл менше 1 МБ, без встановлення й без інтернету — а виправляє розкладку, коми, регістр і пробіли. Українська тут основна мова, а не додаток.</p>
-      <a class="btn js-download" href="#">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-        Завантажити для Windows
-      </a>
+      <p>Мінімалістичний, але повноцінний перемикач розкладок для Windows і macOS. Без інтернету й реклами, а виправляє розкладку, коми, регістр і пробіли. Українська тут основна мова, а не додаток.</p>
+      <div class="btns">
+        <a class="btn js-download" href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+          Завантажити для Windows
+        </a>
+        <a class="btn alt" href="https://github.com/uaswitch/UaSwitch-mac/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+          Завантажити для macOS
+        </a>
+      </div>
       <div class="badges"><span>&lt; 1 МБ</span><span>1 файл</span><span>без встановлення</span><span>без інтернету</span></div>
-      <div class="meta">Windows 10 / 11 · безкоштовно · <a class="js-source" href="#">відкритий код</a></div>
-      <div class="meta">Маєте Mac? <a href="https://github.com/uaswitch/UaSwitch-mac/releases/latest">UaSwitch для macOS</a> (macOS 12+, Intel і Apple Silicon)</div>
+      <div class="meta">Windows 10 / 11 · macOS 12+ (Intel і Apple Silicon) · безкоштовно · <a class="js-source" href="#">відкритий код</a></div>
     </div>
 
     <div>
@@ -332,10 +343,16 @@ footer a{color:inherit}
   </section>
 
   <div class="cta">
-    <a class="btn js-download" href="#">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-      Завантажити UaSwitch
-    </a>
+    <div class="btns">
+      <a class="btn js-download" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+        Завантажити для Windows
+      </a>
+      <a class="btn alt" href="https://github.com/uaswitch/UaSwitch-mac/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+        Завантажити для macOS
+      </a>
+    </div>
   </div>
 </main>
 
