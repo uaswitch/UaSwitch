@@ -4,6 +4,8 @@
 
 **[⬇ Завантажити останню версію](../../releases/latest)** · **[сторінка програми](https://uaswitch.github.io/UaSwitch/)**
 
+🍏 **Є версія для macOS:** [UaSwitch для macOS](https://github.com/uaswitch/UaSwitch-mac) — macOS 12+, Intel та Apple Silicon ([завантажити](https://github.com/uaswitch/UaSwitch-mac/releases/latest)). Розробляє й підтримує [@valenticus](https://github.com/valenticus).
+
 **Мінімалістичний, але повноцінний:** один файл менше 1 МБ, без встановлення й без інтернету — і при цьому автовиправлення розкладки, апострофи, коми, регістр і пробіли. Безкоштовно, відкритий код, без реклами.
 
 
