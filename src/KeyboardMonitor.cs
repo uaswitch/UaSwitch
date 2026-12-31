@@ -415,6 +415,7 @@ internal sealed class KeyboardMonitor : IDisposable
                 }
                 if (Word.Trailing.Count > 0) Word.Trailing.RemoveAt(Word.Trailing.Count - 1);
                 else if (Word.Keys.Count > 0) Word.Keys.RemoveAt(Word.Keys.Count - 1);
+                else { Word.Prev = null; Word.Recent.Clear(); } // стирають уже попередні слова: рядок не такий, як ми пам'ятаємо
                 Word.Version++;
                 return false;
             }
